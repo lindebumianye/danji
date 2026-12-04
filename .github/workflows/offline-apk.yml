@@ -1,30 +1,15 @@
-# 单机版 APK 打包（仓库层 CI；仅构建期联网拉 AGP 插件与 Android SDK）
-# APK 内仍是零权限 / 零联网代码 / 零第三方 SDK。
-# 本 workflow 不发布 Release、不上传后台、不写 hotfix zip、不改任何 manifest。
 name: 单机版 APK 打包
 
 on:
   push:
-    branches: [ main, offline/selftest ]
+    branches: [main, offline/selftest]
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      # 可选：只在仓库 Settings → Secrets 里配置了这四项时，才额外产出已签名 release APK。
-      # 不配置也能正常出 debug APK，且不读取仓库内任何 .jks 文件。
-      KS_B64: ${{ secrets.QM_SIGNING_KEYSTORE_BASE64 }}
-      KS_PASS: ${{ secrets.QM_SIGNING_STORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.QM_SIGNING_KEY_ALIAS }}
-      KEY_PASS: ${{ secrets.QM_SIGNING_KEY_PASSWORD }}
-
     steps:
-      - name: 取代码
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: JDK 17
         uses: actions/setup-java@v4
@@ -32,49 +17,38 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Android SDK
-        uses: android-actions/setup-android@v3
+      - name: 仓库自检
+        run: python3 tools/verify_gu_art.py
 
-      - name: 装 platform / build-tools
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" > /dev/null
-
-      - name: 仓库自检（零联网 / 零权限 / 152 张立绘）
+      - name: Android SDK 平台与构建工具
         run: |
-          python3 -m pip install --quiet pillow
-          python3 tools/verify_gu_art.py
+          set -e
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          SDKMANAGER=$(find "$SDK/cmdline-tools" -name sdkmanager -type f | head -1)
+          if [ -z "$SDKMANAGER" ]; then echo "::error::runner 上找不到 sdkmanager"; exit 1; fi
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
 
-      - name: 构建 debug APK（默认产物，可直接安装 / 分发公测）
+      - name: 出 debug 包
         run: |
-          chmod +x ./gradlew
+          chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: 可选：用仓库 Secrets 签名 release APK
-        if: ${{ env.KS_B64 != '' }}
-        env:
-          KS_B64: ${{ env.KS_B64 }}
-          KS_PASS: ${{ env.KS_PASS }}
-          KEY_ALIAS: ${{ env.KEY_ALIAS }}
-          KEY_PASS: ${{ env.KEY_PASS }}
+      - name: APK 层终验
         run: |
-          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/qm-release.jks"
-          export QM_SIGNING_STORE_FILE="$RUNNER_TEMP/qm-release.jks"
-          export QM_SIGNING_STORE_PASSWORD="$KS_PASS"
-          export QM_SIGNING_KEY_ALIAS="$KEY_ALIAS"
-          export QM_SIGNING_KEY_PASSWORD="$KEY_PASS"
-          ./gradlew assembleRelease --no-daemon
-          rm -f "$RUNNER_TEMP/qm-release.jks"
+          set -e
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          AAPT="$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging "$APK" | grep "package:"
+          echo "=== 权限（应为空）==="
+          "$AAPT" dump permissions "$APK"
 
-      - name: 产物清单与校验和
-        run: |
-          ls -lh app/build/outputs/apk/*/*.apk
-          sha256sum app/build/outputs/apk/*/*.apk
-
-      - name: 上传 APK 产物
+      - name: 上传 Artifact
         uses: actions/upload-artifact@v4
         with:
           name: danji-offline-apk-${{ github.run_number }}
-          path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: ignore
+          path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
