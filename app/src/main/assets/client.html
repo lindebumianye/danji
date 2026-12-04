@@ -7,9 +7,8 @@
 <!-- 阶段1c：客户端与本地共用同一份引擎口径；版本戳防浏览器缓存旧代码 -->
 <script src="engine.js"></script>
 <!-- 离线自测旁路：排在 engine.js 之后（要用 ENGINE.viewportOf 出真实地块）、
-     所有业务脚本之前（要抢先替换 window.WebSocket）。
-     仅在原生桥报告 OFFLINE_MODE / file:///android_asset/ 时激活；
-     浏览器打开联机正式版 client.html 时整段不生效，原有前端代码一行未删 -->
+     所有业务脚本之前（send() 的本地实现在它里面定义）。
+     纯离线包专用：提供本地意图分发、本地快照与存档，不创建任何网络连接 -->
 <script src="offline-shim.js"></script>
 <script id="qm3jAlgo">
 /* 蛊仙传 · 自创蛊算法（双端同源，阶段3c-3）
@@ -1488,9 +1487,9 @@ input:focus{border-color:var(--gold)}
  * 由 建2x摆摊面板.py 生成 / 同步，供双端内嵌与独立演示页共用。
  *
  * 两种模式：
- *  - demo:true   —— 独立演示页，内置结算（示例数据自洽，不触达服务端）
+ *  - demo:true   —— 独立演示页，内置结算（示例数据自洽，不触达外部服务）
  *  - 宿主模式    —— 传 balance / listings / bag / slots 与 onList / onBuy /
- *                   onUnlist 回调；结算由宿主发起，服务端/单机回刷 ST.update()
+ *                   onUnlist 回调；结算由宿主发起，本地回刷 ST.update()
  *
  * 数据字段（宿主可只给最小集，其余由 describe 补齐）：
  *  listings : [{id,name,price,stock,seller,mine,kind,school?,turn?,desc?}]
@@ -2175,27 +2174,6 @@ window.ST = { open:open, update:update, close:close, isOpen:isOpen, version:'2x'
 #refineBar .rb-foot{margin-top:6px;color:var(--dim);font-size:10px;line-height:1.5}
 #mapGrid{grid-template-columns:repeat(var(--qm-view-n,15),1fr)}
 </style>
-<script id="qmBuildJs">
-/* ===== 阶段3c：两端版本契约（只提示，不阻断游戏）===== */
-window.QM_BUILD_ID='v0.1.5';window.QM_HOTFIX_VERSION='v0.1.5';
-window.QM_BUILD_SEEN=false;
-function qmBuildBar(){var b=document.getElementById('qmBuildBar');
-  if(!b){b=document.createElement('div');b.id='qmBuildBar';
-    b.style.cssText='position:fixed;left:0;right:0;top:0;z-index:99999;padding:6px 10px;'+
-      'font:13px/1.5 sans-serif;text-align:center;background:#3a1010;color:#ffd7d7;'+
-      'border-bottom:1px solid #a33;box-shadow:0 2px 8px rgba(0,0,0,.5)';
-    document.body.appendChild(b);}return b;}
-function qmBuildWarn(s){var b=qmBuildBar();b.textContent='⚠ '+s;b.style.display='block';}
-window.qmBuildCheck=function(m){
-  window.QM_BUILD_SEEN=true;
-  var mine=window.QM_BUILD_ID||'?',srv=m&&m.build_id;
-  if(srv!==mine){qmBuildWarn('版本不同步：客户端 '+mine+' / 服务端 '+(srv||'未上报')+
-    ' —— 请同时覆盖完整包与安卓包，并重启 node server/index.js');return;}
-  if(m.intents_ok===false){qmBuildWarn('服务端白名单缺意图：'+((m.missing||[]).join(',')||'未知')+
-    ' —— 摆摊/炼化会失效，请重启 node server/index.js');return;}
-  var b=document.getElementById('qmBuildBar');if(b)b.style.display='none';
-};
-</script>
 
 <style id="qm3dCss">
 /* ============================================================
@@ -2902,13 +2880,13 @@ button:active:not(:disabled),.btn:active,.mini:active:not(:disabled),
    ============================================================ */
 @media (orientation:landscape) and (max-height:620px){
   /* ① 紫框（状态行）、绿框（worldStat）内容删除；
-        「服务端权威」字样移到「蛊 仙 传」标题后面（黄色箭头所指） */
+        「离线自测」字样移到「蛊 仙 传」标题后面（黄色箭头所指） */
   body{padding:0 8px 0 8px !important}
   h1{position:fixed !important;top:0 !important;left:8px !important;height:28px !important;
     line-height:28px !important;margin:0 !important;font-size:11px !important;
     letter-spacing:2px !important;z-index:131 !important;pointer-events:none;
     text-shadow:0 1px 6px #000}
-  h1::after{content:' · 服务端权威';font-size:8px;letter-spacing:0;color:#86837c}
+  h1::after{content:' · 离线自测';font-size:8px;letter-spacing:0;color:#86837c}
   #status{display:none !important}
   #world>.card:first-child,#vWorld>.card:first-child{
     position:fixed !important;top:0 !important;left:0 !important;right:0 !important;
@@ -3006,13 +2984,13 @@ button:active:not(:disabled),.btn:active,.mini:active:not(:disabled),
 }
 @media (orientation:landscape) and (min-aspect-ratio: 2/1){
   /* ① 紫框（状态行）、绿框（worldStat）内容删除；
-        「服务端权威」字样移到「蛊 仙 传」标题后面（黄色箭头所指） */
+        「离线自测」字样移到「蛊 仙 传」标题后面（黄色箭头所指） */
   body{padding:0 8px 0 8px !important}
   h1{position:fixed !important;top:0 !important;left:8px !important;height:28px !important;
     line-height:28px !important;margin:0 !important;font-size:11px !important;
     letter-spacing:2px !important;z-index:131 !important;pointer-events:none;
     text-shadow:0 1px 6px #000}
-  h1::after{content:' · 服务端权威';font-size:8px;letter-spacing:0;color:#86837c}
+  h1::after{content:' · 离线自测';font-size:8px;letter-spacing:0;color:#86837c}
   #status{display:none !important}
   #world>.card:first-child,#vWorld>.card:first-child{
     position:fixed !important;top:0 !important;left:0 !important;right:0 !important;
@@ -3721,7 +3699,6 @@ body.qm-mobile .b3l-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 /* ---- 4 全局提示 ---- */
 .qm-boot,#qmBoot{z-index:20000 !important}
 #toast{z-index:21000 !important}
-#qmBuildWarn{z-index:99999 !important}
 
 /* ============================================================
    阶段3m · 登录 / 开窍：隐藏不该出现的界面
@@ -3948,15 +3925,6 @@ body.qm-battle #btStage .bt-card.ally .bt-portrait{border-color:rgba(185,154,91,
   word-break:break-all !important;line-height:1.2 !important}
 .qm010-giftcell em{font-size:7px !important;color:var(--dim) !important;font-style:normal}
 
-/* ---- E. 版本 / 热更状态条 ---- */
-#qm010Ver{position:fixed;left:6px;bottom:calc(40px + env(safe-area-inset-bottom,0px));
-  z-index:22;font-size:8px;color:#7d8b82;letter-spacing:.5px;pointer-events:none}
-#qm010HotBtn{position:fixed;right:6px;bottom:calc(40px + env(safe-area-inset-bottom,0px));
-  z-index:22;font-size:8px;padding:2px 7px;border:1px solid var(--line);border-radius:6px;
-  background:#141b1f;color:var(--gold);cursor:pointer}
-body.qm-phase-login #qm010Ver,body.qm-phase-login #qm010HotBtn,
-body.qm-phase-kai #qm010Ver,body.qm-phase-kai #qm010HotBtn{display:none}
-body.qm-battle #qm010Ver,body.qm-battle #qm010HotBtn{display:none}
 </style>
 
 <style id="qm011Css">
@@ -3987,21 +3955,6 @@ body.qm-battle #qm010Ver,body.qm-battle #qm010HotBtn{display:none}
 
 
 <style id="qm012Css">
-/* v0.1.2 连接状态胶囊：在线零占用，异常时才浮出，不遮挡任何面板 */
-#qmNet{position:fixed;top:0;left:50%;transform:translateX(-50%);
-  z-index:13100;min-width:118px;max-width:210px;padding:1px 9px;
-  border-radius:0 0 9px 9px;font-size:9px;line-height:1.45;letter-spacing:.5px;
-  text-align:center;white-space:nowrap;pointer-events:none;
-  background:rgba(10,18,26,.86);border:1px solid #3fbfa8;border-top:none;color:#8fd6c9;
-  box-shadow:0 2px 12px rgba(0,0,0,.55);
-  opacity:0;visibility:hidden;transition:opacity .22s,visibility .22s}
-#qmNet.show{opacity:1;visibility:visible}
-#qmNet.bad{border-color:#d1484f;color:#ffb9bc;pointer-events:auto;cursor:pointer}
-#qmNet.warn{border-color:#e8c56a;color:#f0d68e}
-#qmNet .qm-net-spin{display:inline-block;width:8px;height:8px;margin-right:5px;
-  border:1.5px solid currentColor;border-top-color:transparent;border-radius:50%;
-  animation:qmNetSpin .7s linear infinite;vertical-align:-1px}
-@keyframes qmNetSpin{to{transform:rotate(360deg)}}
 </style>
 
 
@@ -4035,7 +3988,7 @@ body.qm-battle #qm010Ver,body.qm-battle #qm010HotBtn{display:none}
 </style>
 </head>
 <body>
-<!-- 阶段3g：原生化全局 Loading（启动屏 / 连接中转圈，网络慢时不像死机） -->
+<!-- 阶段3g：原生化全局 Loading（启动屏 / 本地资源加载） -->
 <div id="qmBoot" class="qm-boot">
   <div class="qm-boot-box">
     <div class="qm-boot-logo">蛊 仙 传</div>
@@ -4046,37 +3999,23 @@ body.qm-battle #qm010Ver,body.qm-battle #qm010HotBtn{display:none}
 </div>
 
 <h1>蛊 仙 传</h1>
-<div class="sub" id="status">未连接 · 客户端只发意图，全部数值由服务端裁决</div>
+<div class="sub" id="status">离线自测 · 本地快照 · 无服务器</div>
 
-<!-- 登录 -->
+<!-- 纯本地入口：无账号、无地址、无邀请码、无第三方登录表单。
+     保留少量隐藏 id 供既有登录表单 / 存档记忆脚本优雅降级，全部只在本机使用。 -->
 <div id="login" class="card">
-  <h2>蛊 仙 传 · 注 册 / 登 录</h2>
-  <div class="kv" style="margin-bottom:9px">首次登录即<b>注册</b>（<b>无需管理员放行</b>）：设置账号、密码与昵称；账号不可重复，昵称全服唯一。下次打开自动填好账号密码。</div>
-  <!-- ===== Tap 登录接入：Tap 为主推路径，自建账号收进二级入口 =====
-       注意：这里**不包裹任何既有表单元素**。登录表单美化脚本里有
-       `login.insertBefore(form, connect)`，它假设 connect / 表单元素都是
-       #login 的直接子节点；一旦套一层 div 就会抛 insertBefore 异常。
-       折叠改由 qm017Tap 用 display 控制，不动 DOM 父子关系。
-       Tap 按钮默认 display:none，由 qm017Tap 依据「原生桥 + 隐私决策」决定是否显示。 -->
-  <button class="btn" id="qmTapLogin" style="margin-top:11px;display:none">使用 TapTap 登录</button>
-  <div id="qmTapHint" class="kv" style="margin:6px 0;color:var(--gold);display:none"></div>
-
-  <details id="qmSelfEntry" style="margin-top:9px">
-    <summary style="cursor:pointer;padding:4px 0">账号 / 设置 · 应用内账号注册、绑定与服务器地址</summary>
-  </details>
-
-  <!-- 阶段3l：默认服务器地址写死并锁定，解锁按钮与提示由 qm3lJs 注入 -->
-  <label class="lb">服务器地址（默认锁定）</label>
-  <input id="url" style="width:100%" value="offline://local"
-         placeholder="offline://local">
-  <div class="kv" id="qm3lUrlTip" style="margin:4px 0 6px">服务器：内置默认值</div>
-  <button class="mini" id="qm3lUrlReset" type="button" style="margin:0 0 6px">恢复内置地址</button>
-  <label class="lb">账号（2~20 字，全服唯一）</label><input id="aid" style="width:100%" placeholder="自定义账号 id，如 player1">
-  <label class="lb">邀请码</label><input id="code" style="width:100%" value="QINGMAO-2026">
-  <div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:6px;margin-top:8px">
-    <input id="nick" placeholder="昵称（全服唯一，1~16 字）" maxlength="16"><select id="gender"><option>男</option><option>女</option></select>
-    <select id="birth"><option>古月寨</option><option>白家寨</option><option>熊家寨</option></select>
-  </div>
+  <h2>蛊 仙 传 · 离 线 自 测</h2>
+  <div class="kv" style="margin-bottom:9px">备案等待期内部使用：不联网、不注册、不拉热更。点下方按钮进入本地快照现场，随便改战斗手感、数值节奏、镜头 / 点击反馈、地块与 UI 视觉。</div>
+  <input id="url" type="hidden" value="">
+  <input id="aid" type="hidden" value="offline">
+  <input id="code" type="hidden" value="OFFLINE">
+  <input id="pass" type="hidden" value="offline">
+  <label class="lb">昵称（本地自测用）</label>
+  <input id="nick" style="width:100%" placeholder="昵称（本地自测用）" value="自测蛊师" maxlength="16">
+  <select id="gender" style="display:none"><option>男</option><option>女</option></select>
+  <select id="birth" style="display:none"><option>古月寨</option><option>白家寨</option><option>熊家寨</option></select>
+  <button class="btn" id="connect" style="margin-top:11px">进入离线自测</button>
+</div>
   <button class="btn" id="connect" style="margin-top:11px">注 册 / 登 录</button>
 
 </div>
@@ -4093,7 +4032,7 @@ body.qm-battle #qm010Ver,body.qm-battle #qm010HotBtn{display:none}
     <div id="kaiLabel">光点 · 视线范围（数值暂定）</div><div id="kaiState">静止</div>
   </div>
   <h2>开 窍 大 典 <span id="kaiRound" class="tag"></span></h2>
-  <div class="kv">按住每 0.2 秒一步（服务端推进）；松手只暂停。<b>暗河 / 月兰花海保留</b>，画面为<b>光点向前前进</b>，前方扇形是<b>视线范围</b>、<b>视线之外变暗</b>；<b>细微光点从各处飞向大光点</b>。三次走完<b>只能选一个天赋，不可重刷</b>。</div>
+  <div class="kv">按住每 0.2 秒一步（本地推进）；松手只暂停。<b>暗河 / 月兰花海保留</b>，画面为<b>光点向前前进</b>，前方扇形是<b>视线范围</b>、<b>视线之外变暗</b>；<b>细微光点从各处飞向大光点</b>。三次走完<b>只能选一个天赋，不可重刷</b>。</div>
   <button class="btn" id="hold" style="margin:10px 0">开 始 前 进（按住）</button>
   <div class="kv" id="kaiStat"></div>
   <div class="results" id="kaiResults"></div>
@@ -4107,7 +4046,7 @@ body.qm-battle #qm010Ver,body.qm-battle #qm010HotBtn{display:none}
     <div><span id="clock" style="color:var(--gold);font-size:15px">—</span>
       <span class="tag" id="moonTag">—</span></div>
     <div class="kv" id="worldStat" style="flex:1"></div>
-    <button class="mini" id="fast">演示不可用（服务端权威时钟）</button>
+    <button class="mini" id="fast">本地演示时钟</button>
   </div>
 
   <div class="g3">
@@ -4128,7 +4067,7 @@ body.qm-battle #qm010Ver,body.qm-battle #qm010HotBtn{display:none}
       <div class="card" id="mapCard"><h2 id="mapTitle">地 图</h2>
         <div id="u2Bar" style="margin:2px 0 8px;display:flex;gap:6px;flex-wrap:wrap"></div>
         <div id="mapGrid"></div>
-        <div class="note">点击远处地块<b>自动寻路</b>（服务端 BFS）；红色=危险，深红=更危险。</div>
+        <div class="note">点击远处地块<b>自动寻路</b>（本地寻路）；红色=危险，深红=更危险。</div>
       </div>
       <div class="card" id="fightCard" style="display:none">
         <h2>战 斗 <span class="tag">阈值 100 · 溢出继承</span></h2>
@@ -4218,7 +4157,7 @@ body.qm-battle #qm010Ver,body.qm-battle #qm010HotBtn{display:none}
 <script>
 const $ = s => document.querySelector(s);
 const E = (typeof ENGINE !== 'undefined') ? ENGINE : null;  // 同源引擎：仅用于静态文案 / 视口兜底，不参与任何数值裁决
-let sock=null, ev=0, me=null, world=null, tile=null, cfg=null, board=null;
+let ev=0, me=null, world=null, tile=null, cfg=null, board=null;
 let chatLog=[], travelMode=false;
 
 /* ===== 阶段3e【根因修复】=====
@@ -4243,73 +4182,48 @@ try{
 
 let codexSel={zhuan:[],schools:[]},codexCats=[],codexQ='',codexQGu='',codexKind='蛊虫', tradeState=null, bagOpen=false, qiaoReopen=false, confirmText='';
 function eid(){ return 'e'+(++ev)+'-'+Date.now().toString(36); }
-function send(o){ if(!sock||sock.readyState!==1){toast('未连接');return;} sock.send(JSON.stringify(Object.assign({event_id:eid()},o))); }
+function send(o){ try{ return window.QM_OFFLINE.intent(o); }catch(e){ return false; } }
 function toast(s,warn,ms){const t=$('#toast');t.textContent=s;t.className=warn?'warn':'';t.style.display='block';clearTimeout(t._t);t._t=setTimeout(()=>t.style.display='none',ms||1800);}
 function modal(title,html){$('#mTitle').textContent=title;$('#mBody').innerHTML=html;$('#modal').classList.add('on');}
 function closeModal(){$('#modal').classList.remove('on');$('#modal').classList.remove('qm-codex','qm-jade');}
 $('#mClose').onclick=closeModal;
 
-$('#connect').onclick=()=>{
-  const url=$('#url').value.trim();
-  try{ sock=new WebSocket(url); }catch(e){ return toast('地址非法'); }
-  $('#status').textContent='连接中…';
-  sock.onopen=()=>{
-    /* v0.1.5 Tap：整包预握手优先。未登录态直接发 tap_login，
-       不经 window.send 的意图队列（否则等不到 snapshot，形成死锁）。 */
-    if(window.__QM_TAP_PKT){
-      const pkt=window.__QM_TAP_PKT; window.__QM_TAP_PKT=null;
-      try{ sock.send(JSON.stringify(Object.assign({event_id:eid()},pkt))); }catch(e){}
-      $('#status').textContent='已连接 · 校验 TapTap 身份…';
-      return;
-    }
-    const nick=$('#nick').value.trim(), aid=$('#aid').value.trim(),
-          passEl=$('#pass'), pass=passEl?passEl.value:'';
-    if(!aid){ $('#status').textContent='请填写账号'; return toast('请填写账号（2~20 字）',true); }
-    if(!pass){ $('#status').textContent='请输入密码'; return toast('请输入密码（首次注册需至少 4 位）',true); }
-    if(pass.length<4){ $('#status').textContent='密码至少 4 位'; return toast('密码至少 4 位',true); }
-    if(!nick){ $('#status').textContent='请填写昵称'; return toast('请填写昵称（全服唯一）',true); }
-    $('#status').textContent='已连接 · 发送 hello 意图';
-    send({type:'hello',account_id:aid,password:pass,code:$('#code').value.trim(),
-      nick,gender:$('#gender').value,birth:$('#birth').value});
-  };
-  sock.onmessage=e=>{
-    let m;try{m=JSON.parse(e.data);}catch(x){return;}
-    if(m.type==='build'){ qmBuildCheck(m); return; }
-    if(u2OnMessage(m))return;   // 阶段2u：摆摊 / 杀招 / 组队 / 审核消息
-if(m.type==='error') return toast(m.msg,true);
-    if(m.type==='toast') return toast(m.msg,m.warn,m.ms||1800);
-    if(m.type==='notice'){ $('#status').textContent=m.msg; return toast(m.msg,false,4000); }
-    if(m.type==='hello_ack') return;
-    if(m.type==='pong') return;
-    if(m.type==='trade_state'){ tradeState=m; return showTradePanel(m); }
-    if(m.type==='trade_done'){ tradeState=null; closeModal(); return toast(m.msg||'交易结束',!m.ok,2600); }
-    if(m.type==='trade_offer'){ return toast('交易面板已升级，请刷新客户端'); }
-    if(m.type==='spar_offer') return showSparOffer(m);
-    if(m.type==='player_info') return showPlayerPanel(m);
-    if(m.type==='world_chat'){ if(window.qm3bWorldChat)qm3bWorldChat(m); return; }
-    if(m.type==='friend_request'){ if(window.qm3bFriendReq)qm3bFriendReq(m); return; }
-    if(m.type==='friend_result'){ if(window.qm3bFriendResult)qm3bFriendResult(m); return; }
-    if(m.type==='chat'){
-      chatLog.push({from:m.from_nick,text:m.text,days:m.days,from_id:m.from||m.from_id});
-      // 阶段3e：进聊天面板「私聊」页，不再只弹一个 toast
-      if(window.qm3eChat)window.qm3eChat(m);
-      else toast('【'+m.from_nick+'】'+m.text,false,6000);
-      return; }
-    if(m.type==='spar_result') return toast(m.msg||'切磋结束', !!m.cancelled, 3600);
-    if(m.type==='codex') return renderCodex(m);
-    if(m.type==='snapshot'){
-      if(!window.QM_BUILD_SEEN){ window.QM_BUILD_SEEN=true; qmBuildWarn('服务端未上报版本，可能仍是 3b 或更旧 —— 请覆盖完整包并重启 node server/index.js'); }
-      me=m.player;world=m.world;tile=m.tile;cfg=m.cfg;board=(m.player&&m.player.board)||m.board||null;
-      window.giftPool=(m.player&&m.player.giftPool)||m.giftPool||[];window.giftItem=(m.player&&m.player.giftItem)||m.giftItem||'开窍礼盒';
-      // 阶段1d：viewport 是快照【顶层】字段，必须挂到 me 上 renderMap 才读得到；
-      // 服务端旧版没带时用同源 engine.js 的 WORLD 按当前坐标本地切片兜底（纯几何，不参与裁决）
-      me.viewport = m.viewport || me.viewport ||
-        (E && E.WORLD && tile ? E.viewportOf(tile.r, tile.c) : null);
-      render();
-      if(qiaoReopen){ qiaoReopen=false; renderQiaoPanel(); } }
-  };
-  sock.onclose=()=>{$('#status').textContent='连接已断开';};
-  sock.onerror=()=>toast('连接错误',true);
+/* ===== 纯离线入口（联网代码已整体删除）=====
+   没有网络连接、没有握手、没有裁决回包、没有重连队列与埋点上报。
+   业务脚本照旧调用 send()，由 offline-shim.js 的 QM_OFFLINE.intent() 本地接管；
+   本地帧通过 window.QM_RENDER_FRAME(m) 进入下面这套既有 UI 渲染链路。 */
+$('#connect').onclick=()=>{ window.QM_OFFLINE.start(); };
+
+/* 本地帧渲染入口：原消息回调的 UI 部分，已去掉全部网络帧分支（版本比对 / 握手 / 心跳 / 登录预握手）。本地桩只发 toast / notice / snapshot。 */
+window.QM_RENDER_FRAME=function(m){
+  if(!m||typeof m!=='object')return;
+  if(m.type==='error') return toast(m.msg,true);
+  if(m.type==='toast') return toast(m.msg,m.warn,m.ms||1800);
+  if(m.type==='notice'){ $('#status').textContent=m.msg; return toast(m.msg,false,4000); }
+  if(u2OnMessage(m))return;
+  if(m.type==='trade_state'){ tradeState=m; return showTradePanel(m); }
+  if(m.type==='trade_done'){ tradeState=null; closeModal(); return toast(m.msg||'交易结束',!m.ok,2600); }
+  if(m.type==='trade_offer'){ return toast('交易面板已升级，请刷新客户端'); }
+  if(m.type==='spar_offer') return showSparOffer(m);
+  if(m.type==='player_info') return showPlayerPanel(m);
+  if(m.type==='world_chat'){ if(window.qm3bWorldChat)qm3bWorldChat(m); return; }
+  if(m.type==='friend_request'){ if(window.qm3bFriendReq)qm3bFriendReq(m); return; }
+  if(m.type==='friend_result'){ if(window.qm3bFriendResult)qm3bFriendResult(m); return; }
+  if(m.type==='chat'){
+    chatLog.push({from:m.from_nick,text:m.text,days:m.days,from_id:m.from||m.from_id});
+    if(window.qm3eChat)window.qm3eChat(m);
+    else toast('【'+m.from_nick+'】'+m.text,false,6000);
+    return; }
+  if(m.type==='spar_result') return toast(m.msg||'切磋结束', !!m.cancelled, 3600);
+  if(m.type==='codex') return renderCodex(m);
+  if(m.type==='snapshot'){
+    me=m.player;world=m.world;tile=m.tile;cfg=m.cfg;board=(m.player&&m.player.board)||m.board||null;
+    window.giftPool=(m.player&&m.player.giftPool)||m.giftPool||[];window.giftItem=(m.player&&m.player.giftItem)||m.giftItem||'开窍礼盒';
+    // 阶段1d：viewport 挂在 me 上 renderMap 才读得到；离线桩用同源 engine.js 切片
+    me.viewport = m.viewport || me.viewport ||
+      (E && E.WORLD && tile ? E.viewportOf(tile.r, tile.c) : null);
+    render();
+    if(qiaoReopen){ qiaoReopen=false; renderQiaoPanel(); } }
 };
 
 function render(){
@@ -4320,7 +4234,7 @@ function render(){
   $('#world').style.display=w?'block':'none';
   $('#tilebar').style.display=w?'grid':'none';
   const mw=$('#miniWrap'); if(mw) mw.style.display=w?'block':'none';   // 阶段2c：开窍阶段不显示小地图
-  $('#status').textContent='已在线 · '+me.nick+' · 服务端权威 · 在线 '+world.onlineCount;
+  $('#status').textContent='离线自测 · '+me.nick+' · 本地快照 · 自测 '+world.onlineCount;
   if(!w) return renderKai();
   $('#clock').textContent=world.date;
   $('#moonTag').textContent='月相 '+world.moon;
@@ -4353,14 +4267,14 @@ function render(){
 }
 
 function renderKai(){
-  applyKaiCfg();   // 阶段1c：每次快照都用服务端 cfg 刷新开窍数值
+  applyKaiCfg();   // 阶段1c：每次快照都用本地 cfg 刷新开窍数值
   const k=me.kai;
   const ks=$('#kaiScroll');
   if(ks)ks.style.setProperty('--kai-advance',
     Math.min((k.step||0)*(cfg&&cfg.kaiDotAdvancePerStep||0.12),cfg&&cfg.kaiDotAdvanceMax||6)+'px');
   $('#kaiRound').textContent=k.done?'三次已走完 · 请选一个天赋':`第 ${Math.min(k.round+1,3)} / 3 次`;
   $('#kaiStat').innerHTML=`当前 <b style="color:var(--gold);font-size:20px">${k.step}</b> 步 · ${k.holding?'按住前进中':'静止'} · `+
-    `下一结算概率由服务端裁决<br>三次走完<b>只能选一个</b>，不提供重刷`;
+    `下一结算概率由本地占位<br>三次走完<b>只能选一个</b>，不提供重刷`;
   const box=$('#kaiResults');box.innerHTML='';
   for(let i=0;i<3;i++){const d=document.createElement('div');
     if(!k.results[i]){d.className='res empty';d.textContent='天赋 '+(i+1)+' · 未结算';}
@@ -4378,7 +4292,7 @@ function renderMap(){
   // 阶段1：恒以玩家所在地块为中心的视口切片，网格坐标是全局坐标
   const g=$('#mapGrid');g.innerHTML='';
   const vp=me.viewport||(E&&E.WORLD&&tile?E.viewportOf(tile.r,tile.c):null)||{r0:0,c0:0,grid:[]};
-  // 阶段2a：地点元数据优先取服务端 cfg，兜底同源 engine.js（与 Q82 单一口径一致）
+  // 阶段2a：地点元数据优先取本地 cfg，兜底同源 engine.js（与 Q82 单一口径一致）
   const PI=(cfg&&cfg.places)||(E&&E.WORLD&&E.WORLD.PLACES)||{};
   $('#mapTitle').textContent=(me.regionFaction||'蛊仙传 · 野外')+' · 地 图（以玩家为中心）';
   // 阶段3a：按视口格数裁中心切片；App 注入 QM_VIEW_N=11，格子同步缩小，一屏显示完
@@ -4407,7 +4321,7 @@ function renderMap(){
         :(PINFO.类别==='禁地'?'deep':(PINFO.危险?'danger':'place')));}
     else if(/寨门|商铺|悬赏榜|演武广场|学堂|蛊室|酒肆|客栈|家主阁|瀑布|传承/.test(t))cl+='func';
     if(r===tile.r&&c===tile.c)cl+=' me';
-    // 阶段2p：委托事件点（服务端刷在发榜寨内城空地，打赢那一场才算完成）
+    // 阶段2p：委托事件点（本地刷在发榜寨内城空地，打赢那一场才算完成）
     const ev=(me.task&&me.task.event&&!me.task.event.done)?me.task.event:null;
     const onEv=!!(ev&&r===ev.r&&c===ev.c);
     if(onEv)cl+=' task-event';
@@ -4461,7 +4375,7 @@ function renderTilebar(){
   const ER=(cfg&&cfg.encounterRates)||{normal:0.40,boss:0.15};
   $('#tbDesc').textContent=(E&&E.WORLD&&E.WORLD.RIVER_NAMES&&E.WORLD.RIVER_NAMES.indexOf(t)>=0)?'大江 '+t+'：不可移动、不可涉水，只能在渡口过江'
     :(t==='渡口')?'渡口 · 唯一可过江的通道，可通行'
-    :(t==='浅滩')?'浅滩 · 默认不可涉水，特殊情况（避水类蛊虫 / 服务端许可）才可放行'
+    :(t==='浅滩')?'浅滩 · 默认不可涉水，特殊情况（避水类蛊虫 / 本地规则许可）才可放行'
     :(t==='寨墙')?'寨墙不可通行，只能走寨门'
     :(t==='山岩')?'山岩不可通行，绕开即可'
     :(t==='竹林')?'危险地格 · 全图按遭遇表裁决 · 普通野猪 '+Math.round((ER.bamboo&&ER.bamboo['竹林']||0.25)*100)+'%'
@@ -4478,7 +4392,7 @@ function renderTilebar(){
     '蛊室':['蛊师'],'酒肆':['酒保'],'客栈':['店小二'],'家主阁':['家主'],'寨门':['守门家老']}[t]||[];
   npc.forEach(n=>p.appendChild(btn(n,()=>toast(n+'：功能挂起'))));
   (tile.players||[]).forEach(q=>p.appendChild(btn('👤 '+q.nick,()=>send({type:'player_info',to:q.accountId}))));
-  if(!(tile.players||[]).length){const s=document.createElement('span');s.className='lb';s.textContent='（无其他玩家）· 联机由服务端推送';p.appendChild(s);}
+  if(!(tile.players||[]).length){const s=document.createElement('span');s.className='lb';s.textContent='（无其他玩家）· 联机由本地快照';p.appendChild(s);}
   const a=$('#tbActs');a.innerHTML='';
   if(t==='商铺')a.appendChild(btn('商铺（兽骨 / 兽肉）',()=>openShop('buy')));
   if(t==='酒肆')a.appendChild(btn('酒肆（买青竹酒）',()=>openShop('buy',true)));
@@ -4530,7 +4444,7 @@ function allItems(includeZero){
   return arr;
 }
 function openShop(mode,wineOnly){
-  // 阶段2r / A08：购买列表来自服务端下发的常驻商铺表（基础材料 43 项），首领材料不进商店
+  // 阶段2r / A08：购买列表来自本地快照的常驻商铺表（基础材料 43 项），首领材料不进商店
   const fixed=Object.entries((cfg&&cfg.shopItems)||{}).map(([n,f])=>({
     name:n,num:1,buy:f.买价,sell:f.卖价,info:f.介绍,cat:f.分类,
     drink:n==='青竹酒',wineOnly:!!f.仅酒肆}));
@@ -4624,13 +4538,13 @@ function openBagPick(){
 }
 function showSparOffer(m){
   modal('切 磋 请 求 · '+m.from_nick,
-    `<div class="kv">来自 <b>${m.from_nick}</b><br>接受后进入切磋战斗，由服务端按实际战斗结果裁定；不扣血 / 元石，不给经验。</div>`+
+    `<div class="kv">来自 <b>${m.from_nick}</b><br>接受后进入切磋战斗，由本地占位；不扣血 / 元石，不给经验。</div>`+
     '<button class="btn" id="spYes" style="margin-top:10px">接 受 切 磋</button>'+
     '<button class="mini" id="spNo" style="margin-top:8px">拒绝</button>');
   $('#spYes').onclick=()=>{send({type:'spar_accept',spar_id:m.spar_id});closeModal();};
   $('#spNo').onclick=()=>{send({type:'spar_decline',spar_id:m.spar_id});closeModal();};
 }
-// 阶段1c：与本地同步——cfg 到达后仍持续套用服务端下发的开窍数值
+// 阶段1c：与本地同步——cfg 到达后仍持续套用本地快照的开窍数值
 function applyKaiCfg(){
   const el=$('#kaiScroll');if(!el)return;
   const dot=cfg&&cfg.kaiDotSize||(E&&E.CFG?E.CFG.KAI_DOT_SIZE:14);
@@ -4764,7 +4678,7 @@ function renderSpar(){
 // ---- 悬赏 / 功绩商店 ----
 // ===== 阶段2p：悬赏榜（任务池按发榜寨 + 游戏月刷新；接取后寨内空地刷委托事件） =====
 function openBounty(){
-  const B=window.QM3L_BOARD_OVERRIDE||board||{items:[],refresh:'',faction:'',total:0,items:[]}, T=me.task;
+  const B=window.QM_BOARD_OVERRIDE||board||{items:[],refresh:'',faction:'',total:0,items:[]}, T=me.task;
   const z=Number(B.转数档||(me&&me.zhuan)||1), items=B.items||[];
   let h='<div class="b3l-head">'+esc2f(z)+' 转榜 · '+esc2f(B.faction||world.currentFaction||'')+
     ' · 本月 '+items.length+' 张（第二辑按转数分辑 '+(B.第二辑数||0)+
@@ -4836,7 +4750,7 @@ function openMerit(){
   $('#mBody').querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{send({type:'redeem_merit',index:+b.dataset.i});closeModal();});
 };
 
-// ---- 图鉴：蛊虫 / 材料 / 机制 三标签，服务端筛选排序后下发 ----
+// ---- 图鉴：蛊虫 / 材料 / 机制 三标签，本地筛选排序后给出 ----
 $('#btnCodex').onclick=openCodex;
 function openCodex(){
   const kinds=(cfg.codexKinds||['蛊虫','材料','机制']);
@@ -4908,7 +4822,7 @@ function renderCodex(m){
         `<div class="hit">次数 ${x.出现次数==null?'—':x.出现次数} · ${x.求证}</div><div class="d">${x.作用说明}</div>`;
       d.title=x.名称+'｜'+x.分类+'｜'+(x.作用说明||'');
      d.onclick=()=>openCxDetail('材料',x);box.appendChild(d);});
-    // 阶段2t：新增材料 21 条并列展示（服务端 codex 随包下发，不动原 90 条口径）
+    // 阶段2t：新增材料 21 条并列展示（本地 codex 随包给出，不动原 90 条口径）
     (m.新增材料||[]).forEach(x=>{const d=document.createElement('div');d.className='mcard';
       d.innerHTML=`<b>${x.名称}</b><span class="cat">2t 新增</span>`+
         `<div class="hit">${x.强度档||''} · 挂点 ${x.挂点?x.挂点.length:0} 处</div><div class="d">${x.作用说明}</div>`;
@@ -4983,7 +4897,7 @@ function renderMechTable(M){
 
 // ---- 战斗 ----
 // ===== 阶段2o：行动选择态 =====
-// 服务端每 50ms 推一次 snapshot，旧版每次都重建 #actPanel 并清空局部 seq，
+// 本地桩按每次操作刷一次 snapshot，旧版每次都重建 #actPanel 并清空局部 seq，
 // 导致「选完蛊虫很快自动取消」。选择态提升到模块级，只在「新一轮行动」或
 // 「面板已不存在」时重建，其余快照只同步按钮与文案。
 let ACT={mode:'',round:0,cast:null,attack:true,rest:false,wasWaiting:false};
@@ -5016,7 +4930,7 @@ const gb=$('#guBtns');gb.className='gsk-grid';
     b.setAttribute('data-gu',n);b.setAttribute('data-cost',cost);
     b.innerHTML='<span class="t"><b>'+n+'</b><em>'+cost+'</em></span>'+
       '<span class="d">'+esc2f(btGuDesc(n,sk).slice(0,42))+'</span>';
-    b.onclick=()=>{   // 3k：蛊虫可与普攻组合；服务端按「先蛊后普攻」结算
+    b.onclick=()=>{   // 3k：蛊虫可与普攻组合；本地按「先蛊后普攻」占位结算
       ACT.cast=(ACT.cast===n)?null:n;
       ACT.rest=false;try{ACT.km=null;}catch(e){}
       actSync();};
@@ -5114,7 +5028,7 @@ function showTradePanel(m){
   h+=`<div class="tpanel"><div class="hd">对方的交易物（${other.nick}）</div>`+
      `<div class="tgoods">${goodsHtml(other.give,false,'other')}</div>`+
      `<button class="btn tlock ${other.locked?'on':''}" id="tLockOther" disabled>${other.locked?'对 方 已 锁 定 · 亮 起':'等 待 对 方 锁 定'}</button></div>`;
-  h+='</div><div class="tnote">锁定后不能再改，再点一次锁定按钮可取消锁定；双方都锁定后由服务端原子换手；任一方点「取消交易」整单作废。</div>';
+  h+='</div><div class="tnote">锁定后不能再改，再点一次锁定按钮可取消锁定；双方都锁定后由本地换手；任一方点「取消交易」整单作废。</div>';
   h+='<button class="mini" id="tCancel" style="margin-top:8px">取消交易</button>';
   modal('面 对 面 交 易',h);
   const tid=m.trade_id;
@@ -5159,7 +5073,7 @@ function showDeath(){
     '<button class="btn" id="dYes" style="margin-top:11px">转 世</button>');
   $('#dYes').onclick=()=>{send({type:'rebirth',confirm:true});closeModal();};
 }
-$('#fast').onclick=()=>toast('服务端权威时钟，客户端不能快进');
+$('#fast').onclick=()=>toast('离线演示时钟，本包随意快进');
 
 // ==================== 阶段2c：小地图 / 放大全图 / 迷雾 / 标记 ====================
 const MM={zoom:10,ox:0,oy:0,drag:false,lastX:0,lastY:0,moved:false,markMode:false,big:false,inited:false};
@@ -5618,7 +5532,7 @@ function renderBattleStage(){
 let u2StallData=[],u2TeleportMode=false,u2InviteFrom=null;
 function u2StallOpen(){send({type:'stall_list'});}
 /* 2X_ONLINE_BEGIN */
-/* ===== 阶段2x：摆摊面板（服务端权威） ===== */
+/* ===== 阶段2x：摆摊面板（本地占位） ===== */
 function onlineBag(){
   const out=[],eq=(me&&me.equipped)||[],inv=(me&&me.inventory)||{};
   Object.keys(inv).forEach(n=>{const q=+inv[n]||0;if(q>0)out.push({name:n,q:q,kind:'物品'});});
@@ -6284,9 +6198,9 @@ function drawMini(){
 
 
 <script id="qm3gJs">
-/* ===== 阶段3g：原生化全局 Loading 生命周期 =====
-   页面启动 → 启动屏；点「连接并登录」→ 转圈；进入世界 / 连接失败 → 淡出。
-   网络慢时一直有转圈与骨架条，不会像 WebView 死机。 */
+/* ===== 阶段3g：全局 Loading 生命周期（纯本地）=====
+   页面启动 → 启动屏；点「进入离线自测」→ 淡出，露出本地现场。
+   本地资源加载极快，不再有连接转圈与慢网兜底。 */
 (function(){
   'use strict';
   if(typeof document==='undefined')return;
@@ -6302,11 +6216,11 @@ function drawMini(){
   /* 启动屏：DOM 就绪后短暂展示即淡出，露出登录页 */
   setTimeout(function(){ if(!connecting)hide(); },650);
 
-  /* 点连接立刻转圈 */
+  /* 点按钮立刻淡出（无连接等待） */
   document.addEventListener('click',function(e){
     var t=e.target;
     if(t&&(t.id==='connect'||(t.closest&&t.closest('#connect')))){
-      connecting=true; show('正在连接服务端…');
+      connecting=false; hide();
     }
   },true);
 
@@ -6315,17 +6229,12 @@ function drawMini(){
   if(st&&window.MutationObserver){
     try{ new MutationObserver(function(){
       var s=(st.textContent||'').trim();
-      if(/连接中|已连接|hello/.test(s)){ connecting=true; show('正在连接服务端…'); }
-      else if(/已在线/.test(s)){ connecting=false; hide(); }
-      else if(/断开|失败|请填写|昵称/.test(s)){ connecting=false; hide(); }
+      if(/离线自测|本地快照/.test(s)){ connecting=false; hide(); }
     }).observe(st,{childList:true,subtree:true,characterData:true}); }catch(e){}
   }
-  /* 网络极慢时也不能把界面永久锁死：15 秒后放行并提示 */
+  /* 兜底：本地资源即便异常也不把界面永久锁死 */
   setTimeout(function(){
-    if(!boot.classList.contains('hide')){
-      if(txt)txt.textContent='连接较慢 · 可点下方重试';
-      boot.classList.remove('lock');
-    }
+    if(!boot.classList.contains('hide')){ boot.classList.remove('lock'); hide(); }
   },15000);
 
   /* 兜底轮询：进世界 / 登录页消失就淡出；断线时状态行会触发上面的观察 */
@@ -7413,7 +7322,7 @@ function recipePickerHTML(q){
        '<span class="jdp-l"><b>'+esc(r.编号)+'</b> '+esc(r.配方名||'')+'</span>'+
        '<span class="jdp-r">→ <b>'+esc(r.输出蛊虫||'')+'</b> · '+Math.round(Number(r.成功率||0)*100)+
        '% · '+(r.游戏日||1)+' 天 · 真元 '+(r.真元成本||0)+
-       ((function(){try{var m=me();var u=(m&&m.unlockedRecipes)||window.QM3L_UNLOCKED||[];
+       ((function(){try{var m=me();var u=(m&&m.unlockedRecipes)||window.QM_UNLOCKED||[];
           return u.indexOf(r.编号)>=0;}catch(e){return false}})()
           ?' · <b style="color:#a8c9b2">已解锁</b>':'')+'</span></div>';
   });
@@ -7616,476 +7525,11 @@ window.QM3K_INFO=function(){
 })();
 </script>
 
-<script id="qm3lJs">
-/* ===== 阶段3l / 3m-云地址定版：默认服务器地址锁定 =====
-   内置默认 offline://local，输入框只读、不可随意更改；
-   点「解锁地址」后才允许编辑并自动保存，再点「锁定地址」回到默认。
-   解锁状态与自定义地址分别存 localStorage，重开 App 仍保持。
-   三层可改地址的口子（不再只写死在一处）：
-     ① 登录页「解锁地址」→ 玩家自己填，运行期保存；
-     ② 编译期 gradle.properties 的 QM_SERVER_URL / CI 变量 QM_SERVER_URL → QMApp 注入；
-     ③ 以上都为空或残留禁用地址时，一律回退内置公网地址。
-   旧域名 / 内网网卡示例 / 回环 / TLS / 443 一律自动迁移回内置地址，防止旧包缓存把玩家带偏。 */
-(function(){
-'use strict';
-if(typeof document==='undefined')return;
-window.QM3L_READY=1;
-var BUILTIN='offline://local';
-var LEGACY=[/dns\.army|ddns|dynv6|no-ip|changeip/i,/172\.19\.0\.21/i,/^ws:\/\/127\.0\.0\.1(?::|\/|$)/i,
-            /^ws:\/\/localhost(?::|\/|$)/i,/^wss:\/\//i,/:443(?:\/|$)/];
-function cleanUrl(v){
-  v=String(v||'').trim();
-  if(!v)return '';
-  for(var i=0;i<LEGACY.length;i++)if(LEGACY[i].test(v))return '';
-  return v;
-}
-var DEF=(function(){
-  try{
-    var u=window.QMApp&&window.QMApp.getServerUrl?window.QMApp.getServerUrl():'';
-    u=String(u||'').trim();
-    if(!u||!/^ws:\/\//.test(u)||cleanUrl(u)!==u)return BUILTIN;
-    return u;
-  }catch(e){return BUILTIN;}
-})();
-var K_LOCK='qm3l_url_unlocked',K_CUSTOM='qm3l_url_custom';
-function get(k){try{return localStorage.getItem(k)||''}catch(e){return''}}
-function set(k,v){try{localStorage.setItem(k,v)}catch(e){}}
-function rm(k){try{localStorage.removeItem(k)}catch(e){}}
-
-var el=document.getElementById('url');
-if(!el)return;
-var unlocked=get(K_LOCK)==='1';
-var _raw=get(K_CUSTOM).trim();
-var custom=cleanUrl(_raw);
-var MIGRATED=false;
-if(_raw&&_raw!==custom){rm(K_CUSTOM);MIGRATED=true;}
-
-var toggle=document.getElementById('qm3lUrlToggle');
-if(!toggle){
-  toggle=document.createElement('button');
-  toggle.type='button';toggle.id='qm3lUrlToggle';toggle.className='mini';
-  if(el.parentNode)el.parentNode.insertBefore(toggle,el.nextSibling);
-}
-var reset=document.getElementById('qmUrlReset')||document.getElementById('qm3lUrlReset');
-if(reset)reset.id='qm3lUrlReset';
-else{
-  reset=document.createElement('button');
-  reset.type='button';reset.id='qm3lUrlReset';reset.className='mini';
-  if(toggle.parentNode)toggle.parentNode.insertBefore(reset,toggle.nextSibling);
-}
-var tip=document.getElementById('qmServerTip')||document.getElementById('qm3lUrlTip');
-if(tip)tip.id='qm3lUrlTip';
-else{
-  tip=document.createElement('div');tip.id='qm3lUrlTip';
-  if(reset.parentNode)reset.parentNode.insertBefore(tip,reset.nextSibling);
-}
-reset.textContent='恢复内置地址';
-
-function apply(){
-  el.readOnly=!unlocked;
-  if(unlocked)el.removeAttribute('readonly');else el.setAttribute('readonly','readonly');
-  el.value=unlocked?(custom||DEF):DEF;
-  el.setAttribute('placeholder',DEF);
-  toggle.textContent=unlocked?'锁 定 地 址':'解 锁 地 址';
-  toggle.classList.toggle('on',unlocked);
-  reset.disabled=!unlocked;
-  reset.style.display=unlocked?'':'none';   /* 未解锁时不占位，登录页不留灰按钮 */
-  tip.innerHTML=(MIGRATED?'<b style="color:var(--gold)">检测到旧地址，已自动切换到当前公网地址</b><br>':'')+
-    (unlocked
-    ? '地址已解锁 · 当前 <b>'+String(el.value).replace(/</g,'&lt;')+'</b> · 改动即时保存'
-    : '默认服务器 <b>'+DEF+'</b> · 已锁定，点上方按钮可手动开启修改');
-}
-function persist(){
-  if(!unlocked)return;
-  var v=cleanUrl(el.value);
-  if(v!==String(el.value).trim()){el.value=v||DEF;MIGRATED=true;}
-  custom=v;
-  if(custom===DEF||!custom)rm(K_CUSTOM);else set(K_CUSTOM,custom);
-  tip.innerHTML=(MIGRATED?'<b style="color:var(--gold)">检测到旧地址，已自动切换到当前公网地址</b><br>':'')+
-    '地址已解锁 · 当前 <b>'+String(el.value).replace(/</g,'&lt;')+'</b> · 改动即时保存';
-}
-el.addEventListener('input',persist);
-el.addEventListener('change',persist);
-var go=document.getElementById('connect');
-if(go)go.addEventListener('click',persist,true);
-toggle.onclick=function(){
-  unlocked=!unlocked;
-  if(unlocked){set(K_LOCK,'1');apply();try{el.focus();el.setSelectionRange(el.value.length,el.value.length);}catch(e){}}
-  else{set(K_LOCK,'0');rm(K_CUSTOM);custom='';apply();}
-};
-reset.onclick=function(){
-  if(!unlocked)return;
-  el.value=DEF;rm(K_CUSTOM);custom='';persist();apply();
-};
-apply();
-
-/* 自检探针 */
-window.QM3L_INFO=function(){
-  return {ready:1,build:window.QM_BUILD_ID||'',
-    builtin:BUILTIN,def:DEF,value:el.value,readonly:el.readOnly,
-    unlocked:unlocked,migrated:MIGRATED,toggle:toggle?toggle.textContent:'',
-    tip:tip?tip.textContent:'',resetDisabled:reset?reset.disabled:null,
-    hasToggle:!!toggle,hasReset:!!reset};
-};
-window.QM3L_CLEAN=cleanUrl;
-})();
-</script>
-
-<script id="qm3mJs">
-/* ===== 阶段3m：注册/登录、界面状态、浮层层级契约 ===== */
-(function(){
-'use strict';
-if(typeof document==='undefined')return;
-window.QM3M_READY=1;
-var $=function(id){return document.getElementById(id)};
-
-/* ---------- 1. 界面状态 class（登录 / 开窍 / 世界） ---------- */
-function syncPhase(){
-  var m=window.me,ph=(!m)?'login':(m.phase==='world'?'world':'kai');
-  var b=document.body;
-  b.classList.toggle('qm-phase-login',ph==='login');
-  b.classList.toggle('qm-phase-kai',ph==='kai');
-  b.classList.toggle('qm-phase-world',ph==='world');
-}
-syncPhase();setInterval(syncPhase,120);
-window.qm3mSyncPhase=syncPhase;
-
-/* ---------- 2. 登录表单：账号 + 密码 + 昵称，两列紧凑 ---------- */
-(function(){
-  var login=$('login');if(!login||$('pass'))return;
-  var aid=$('aid'),code=$('code'),nick=$('nick'),gender=$('gender'),birth=$('birth'),
-      connect=$('connect'),url=$('url');
-  if(!aid||!connect)return;
-  var h2=login.querySelector('h2');if(h2)h2.textContent='蛊 仙 传 · 注 册 / 登 录';
-  var kv=login.querySelector('.kv');
-  if(kv)kv.innerHTML='首次登录即<b>注册</b>（<b>无需管理员放行</b>）：设置账号、密码与昵称；'+
-    '账号不可重复，昵称全服唯一。下次打开会自动填好账号密码，点一下「注 册 / 登 录」即可。';
-  aid.setAttribute('placeholder','2~20 字，中英文 / 数字 / _ . -');
-  aid.setAttribute('maxlength','20');
-  aid.setAttribute('autocomplete','username');
-  // 密码框
-  var pass=document.createElement('input');
-  pass.id='pass';pass.type='password';pass.style.width='100%';
-  pass.placeholder='至少 4 位；首次注册设置';pass.maxLength=64;
-  pass.setAttribute('autocomplete','current-password');
-
-  var form=document.createElement('div');form.id='qm3mForm';
-  function wrap(el,label,cls){
-    var d=document.createElement('div');d.className=cls||'f-half';
-    var prev=el&&el.previousElementSibling;
-    if(prev&&prev.tagName==='LABEL'){prev.classList.add('lb');d.appendChild(prev);}
-    else{var l=document.createElement('label');l.className='lb';l.textContent=label||'';d.appendChild(l);}
-    if(el)d.appendChild(el);
-    form.appendChild(d);return d;
-  }
-  // 地址 + 3l 锁定按钮占整行
-  var full=document.createElement('div');full.className='f-w';
-  var ul=url&&url.previousElementSibling;
-  if(ul&&ul.tagName==='LABEL'){ul.classList.add('lb');full.appendChild(ul);}
-  if(url)full.appendChild(url);
-  ['qm3lUrlToggle','qm3lUrlReset','qm3lUrlTip'].forEach(function(id){var e=$(id);if(e)full.appendChild(e);});
-  form.appendChild(full);
-  // 账号 / 密码 / 昵称 / 邀请码 / 性别 / 出身
-  wrap(aid,'账号（2~20 字，全服唯一）','f-half');
-  var pw=document.createElement('div');pw.className='f-half';
-  var pl=document.createElement('label');pl.className='lb';pl.textContent='密码（首次注册设置）';
-  pw.appendChild(pl);pw.appendChild(pass);form.appendChild(pw);
-  wrap(nick,'昵称（1~16 字，全服唯一）','f-half');
-  wrap(code,'邀请码','f-half');
-  var sel=document.createElement('div');sel.className='f-half';
-  var sl=document.createElement('label');sl.className='lb';sl.textContent='性别 / 出身';
-  sel.appendChild(sl);
-  var row=document.createElement('div');row.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:6px';
-  if(gender)row.appendChild(gender);if(birth)row.appendChild(birth);
-  sel.appendChild(row);form.appendChild(sel);
-  // 把 form 插到 connect 之前
-  login.insertBefore(form,connect);
-  connect.textContent='注 册 / 登 录';
-  // 清记录按钮放到最后，缩小
-  var f=$('qmForget');if(f)login.appendChild(f);
-  // 原「昵称/性别/出身」grid 若已成空壳，移除
-  login.querySelectorAll('div').forEach(function(d){
-    if(d!==form&&d.children.length===0&&d.style.display.indexOf('grid')>=0)d.parentNode.removeChild(d);
-  });
-})();
-
-/* ---------- 3. 登录记忆：只记录，不自动登录 ---------- */
-/* 3h 内联脚本已负责存取 qm_login_3h；这里把 pass 纳入，并彻底禁用自动点登录。
-   通过覆盖 connect 的 click 捕获：永远不主动触发，只在用户点击时保存。 */
-(function(){
-  var KEY='qm_login_3h';
-  function rd(){try{return JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){return{}}}
-  function wr(o){try{localStorage.setItem(KEY,JSON.stringify(o))}catch(e){}}
-  var s=rd();
-  if(s.pass&&$('pass'))$('pass').value=String(s.pass);
-  if(typeof s.auto!=='undefined'){delete s.auto;wr(s);}   // 3m：取消自动登录标记
-  var btn=$('connect');
-  if(btn)btn.addEventListener('click',function(){
-    var ids=['aid','pass','code','nick','gender','birth'],o={};
-    ids.forEach(function(id){var e=$(id);if(e)o[id]=e.value;});
-    wr(o);
-  },true);
-  // 兜底：万一旧脚本仍在 650ms 后自动点，吞掉非用户触发的点击
-  document.addEventListener('click',function(e){
-    if(e.target&&e.target.id==='connect'&&e.isTrusted===false){
-      e.stopImmediatePropagation();e.preventDefault();
-    }
-  },true);
-})();
-window.qm3mLoginInfo=function(){
-  var s={};try{s=JSON.parse(localStorage.getItem('qm_login_3h')||'{}')||{}}catch(e){}
-  return {aid:s.aid||'',hasPass:!!s.pass,nick:s.nick||'',auto:!!s.auto,
-    urlValue:$('url')?$('url').value:'',passValue:$('pass')?$('pass').value:'',
-    formCols:(function(){var f=$('qm3mForm');return f?getComputedStyle(f).gridTemplateColumns.split(' ').length:0})(),
-    hasPassInput:!!$('pass'),
-    miniHidden:(function(){var m=$('miniWrap');return m?getComputedStyle(m).display==='none':null})(),
-    chatHidden:(function(){var m=$('chatCard');return m?getComputedStyle(m).display==='none':null})(),
-    tilebarHidden:(function(){var m=$('tilebar');return m?getComputedStyle(m).display==='none':null})()};
-};
-
-/* ---------- 4. 图鉴全屏 class：打开加、关闭摘 ---------- */
-(function(){
-  var cm=window.closeModal;
-  window.closeModal=function(){
-    try{if(cm)cm.apply(this,arguments);}catch(e){}
-    var m=$('modal');if(m){m.classList.remove('qm-codex');m.classList.remove('qm-jade');}
-  };
-  var oc=window.openCodex;
-  window.openCodex=function(){
-    try{if(oc)oc.apply(this,arguments);}catch(e){}
-    var m=$('modal');if(m)m.classList.add('qm-codex');
-  };
-  // 页签切换走 openCodex 本体，加一层委托保证 class 不丢
-  document.addEventListener('click',function(e){
-    var b=e.target&&e.target.closest?e.target.closest('#cxTabs button[data-k]'):null;
-    if(b)setTimeout(function(){var m=$('modal');if(m&&m.classList.contains('on'))m.classList.add('qm-codex');},0);
-  });
-})();
-
-/* ---------- 5. 聊天：3b 页签处理器让位给 3e（否则私聊页会露出系统日志） ---------- */
-window.QM3M_TABS_OWNED=1;   // qm3bJs 读这个标记后直接 return
-document.addEventListener('click',function(e){
-  var b=e.target&&e.target.closest?e.target.closest('#chatTabs button[data-ct]'):null;
-  if(!b)return;
-  var w=$('chatWorld'),p=$('chatPm'),s=$('chatSys'),k=b.getAttribute('data-ct');
-  if(w)w.style.display=k==='world'?'flex':'none';
-  if(p)p.style.display=k==='pm'?'flex':'none';
-  if(s)s.style.display=k==='sys'?'block':'none';
-},false);   // 冒泡末段兜底，确保三个页签互斥
-
-/* ---------- 6. 浮层层级契约：运行时可枚举、可校验 ---------- */
-var LAYER_IDS=['tilebar','chatCard','miniWrap','bigMap','fightCard','modal','stOverlay',
-               'refineBar','cxDetail','btUnit','kmQiao','jdpMask','toast','qmBoot'];
-window.qm3mLayers=function(){
-  return LAYER_IDS.map(function(id){
-    var e=$(id);if(!e)return {id:id,exists:false};
-    var cs=getComputedStyle(e),z=parseInt(cs.zIndex,10);
-    var vis=cs.display!=='none'&&cs.visibility!=='hidden'&&parseFloat(cs.opacity)>0;
-    return {id:id,exists:true,vis:vis,z:isNaN(z)?0:z,display:cs.display};
-  });
-};
-window.qm3mTopCheck=function(target){
-  var skip={toast:1,qmBoot:1,qmBuildWarn:1};   // 全局提示层本就该压在一切之上
-  var a=window.qm3mLayers().filter(function(x){return x.exists&&x.vis&&!skip[x.id]});
-  var t=null,maxOther=0;
-  a.forEach(function(x){if(x.id===target)t=x;else maxOther=Math.max(maxOther,x.z)});
-  return {target:target,z:t?t.z:0,visible:a.map(function(x){return x.id+':'+x.z}),
-    isTop:!!t&&t.z>=maxOther,maxOther:maxOther};
-};
-window.QM3M_LAYER_ORDER={tilebar:20,chatCard:25,miniWrap:30,bigMap:500,fightCard:600,
-  modal:13000,stOverlay:13100,refineBar:13200,cxDetail:13300,btUnit:13300,
-  kmQiao:13400,jdpMask:13500,qmBoot:20000,toast:21000};
-window.qm3mLayerAudit=function(){
-  var o=window.QM3M_LAYER_ORDER,bad=[];
-  window.qm3mLayers().forEach(function(x){
-    if(!x.exists||o[x.id]===undefined)return;
-    if(x.z!==o[x.id])bad.push(x.id+' 期望 '+o[x.id]+' 实际 '+x.z);
-  });
-  return {ok:bad.length===0,bad:bad,layers:window.qm3mLayers()};
-};
-
-/* ---------- 7. 浮层守卫：后开的界面绝不允许被旧界面压住 ----------
-   用户痛点："新界面在老界面下面，被挡住甚至不知道已经出现新界面"。
-   两条硬保证：
-   a) 每次点击后 60ms，把所有功能浮层的 z 写回契约值（防旧 CSS 覆盖）；
-   b) 主面板从「开」变「关」时，自动收掉依附它的子浮层（关了 A 不留 B 挡屏）。
-   巡检输出 window.qm3mGuardLog() 供 UI 自检读取。 */
-(function(){
-  var C=window.QM3M_LAYER_ORDER, ids=['modal','stOverlay','refineBar','cxDetail','btUnit','kmQiao','jdpMask'];
-  var log=[];
-  function lift(){
-    ids.forEach(function(id){
-      var e=document.getElementById(id);if(!e||C[id]===undefined)return;
-      var cs=getComputedStyle(e);
-      if(cs.display==='none'||cs.visibility==='hidden'||parseFloat(cs.opacity)===0)return;
-      var z=parseInt(cs.zIndex,10);
-      if(z!==C[id]){e.style.zIndex=C[id];
-        log.push({at:Date.now(),fix:id,from:z,to:C[id]});if(log.length>40)log.shift();}
-    });
-  }
-  function sweepChildren(){
-    var j=document.getElementById('jdpMask');if(j&&j.style.display!=='none')j.style.display='none';
-    var k=document.getElementById('kmQiao');if(k)k.classList.remove('on');
-  }
-  var mc=window.closeModal;
-  window.closeModal=function(){
-    var m=document.getElementById('modal'),was=m&&m.classList.contains('on');
-    try{if(mc)mc.apply(this,arguments);}catch(e){}
-    if(was&&m&&!m.classList.contains('on'))sweepChildren();
-  };
-  document.addEventListener('click',function(){setTimeout(lift,60);},true);
-  setInterval(lift,260);
-  window.qm3mGuardLog=function(){return log.slice();};
-  window.qm3mLift=lift;
-})();
-})();
-</script>
 
 
 
 
-<script id="qm010Js">
-/* ===== v0.1.0：版本比对 / 热更状态 / 开窍礼盒 / 详情栏自适应 ===== */
-(function(){
-'use strict';
-if(typeof document==='undefined')return;
-window.QM010_READY=1;
-var $=function(id){return document.getElementById(id)};
-var BASE=(window.QM_BUILD_ID||'v0.1.0').replace(/\.\d+$/,'');
 
-/* ---- 1. 版本比对按 base：热更只动 patch，不再误报「版本不同步」 ---- */
-var _oldCheck=window.qmBuildCheck;
-window.qmBuildCheck=function(m){
-  if(!m)return;
-  window.QM_BUILD_SEEN=true;
-  var mine=window.QM_HOTFIX_VERSION||window.QM_BUILD_ID||'?';
-  var srv=m.build_id||'';
-  var srvBase=m.base||srv.replace(/\.\d+$/,'');
-  if(srvBase!==BASE){
-    if(_oldCheck)_oldCheck(m);
-    else if(window.qmBuildWarn)window.qmBuildWarn('主版本不同步：客户端 '+BASE+' / 服务端 '+srvBase);
-    return;
-  }
-  if(m.intents_ok===false){ if(window.qmBuildWarn)
-    window.qmBuildWarn('服务端白名单缺意图：'+((m.missing||[]).join(',')||'未知')); return; }
-  var b=$('qmBuildBar');if(b)b.style.display='none';
-  try{ if(window.QMApp&&window.QMApp.hotfixHealthy)window.QMApp.hotfixHealthy(); }catch(e){}
-};
-
-/* ---- 2. 版本 / 热更状态条 + 手动检查更新 ---- */
-function hotfixInfo(){
-  try{
-    if(!window.QMApp)return {v:window.QM_BUILD_ID||'v0.1.0',s:'浏览器（无热更通道）',native:false};
-    var v=window.QMApp.getHotfixVersion?window.QMApp.getHotfixVersion():window.QM_BUILD_ID;
-    var s=window.QMApp.getHotfixStatus?window.QMApp.getHotfixStatus():'';
-    return {v:v||window.QM_BUILD_ID,s:s||'',native:true};
-  }catch(e){return {v:window.QM_BUILD_ID||'v0.1.0',s:'',native:false};}
-}
-function paintVer(){
-  var e=$('qm010Ver');if(!e){e=document.createElement('div');e.id='qm010Ver';document.body.appendChild(e);}
-  var i=hotfixInfo();
-  e.textContent='蛊仙传 '+i.v+(i.s?(' · '+i.s):'');
-  var b=$('qm010HotBtn');
-  if(!b){b=document.createElement('button');b.id='qm010HotBtn';b.type='button';b.textContent='检查更新';
-    document.body.appendChild(b);b.onclick=function(){
-      try{ if(window.QMApp&&window.QMApp.checkHotfix){
-        window.QMApp.checkHotfix(); if(window.toast)window.toast('正在检查热更新…');
-        setTimeout(paintVer,2500);
-      }else if(window.toast)window.toast('浏览器版请直接刷新页面获取最新前端'); }catch(err){}
-    };}
-  b.style.display=i.native?'':'none';
-}
-setTimeout(paintVer,600);setInterval(paintVer,8000);
-
-/* ---- 3. 底部详情栏：按实际高度给地图让位，两排永不裁切 ---- */
-function syncTilebar(){
-  var t=$('tilebar'),g=$('mapGrid');if(!t||!g)return;
-  t.style.setProperty('height','auto','important');
-  t.style.setProperty('max-height','none','important');
-  t.style.setProperty('overflow','visible','important');
-  [].slice.call(t.querySelectorAll('.tbrow')).forEach(function(r){
-    r.style.setProperty('height','18px','important');
-    r.style.setProperty('max-height','18px','important');
-    r.style.setProperty('line-height','18px','important');
-    r.style.setProperty('white-space','nowrap','important');
-    r.style.setProperty('display','block','important');
-  });
-  var h=Math.ceil(t.getBoundingClientRect().height)||40;
-  g.style.marginBottom=Math.max(42,h+4)+'px';
-}
-setTimeout(syncTilebar,400);setInterval(syncTilebar,3000);
-window.addEventListener('resize',function(){setTimeout(syncTilebar,120);});
-
-/* ---- 4. 开窍礼盒：背包里点「开启」→ 任选一只一转可用蛊 ---- */
-window.QM010_GIFT='开窍礼盒';
-window.qm010GiftOpen=function(){
-  var pool=window.giftPool||[];
-  if(!pool.length)return window.toast&&window.toast('未收到可选蛊列表，请重连');
-  var h='<div class="kv">选择一只<b>一转可使用</b>的蛊（共 '+pool.length+' 只）· 每开一个礼盒消耗 1 个</div>';
-  h+='<div class="qm010-giftgrid">';
-  pool.forEach(function(n){
-    h+='<div class="qm010-giftcell" data-gift-gu="'+String(n).replace(/"/g,'&quot;')+'">'+
-       '<b>'+String(n).replace(/</g,'&lt;')+'</b><em>一转</em></div>';
-  });
-  h+='</div><div class="tnote">获得的蛊为未炼化状态，在背包点开它选「炼化」后方可装入空窍。</div>';
-  if(window.modal)window.modal('开 窍 礼 盒',h);
-  var body=$('mBody');if(!body)return;
-  body.querySelectorAll('[data-gift-gu]').forEach(function(c){
-    c.onclick=function(){
-      var n=c.getAttribute('data-gift-gu');
-      if(window.send)window.send({type:'gift_open',gu:n});
-      if(window.closeModal)window.closeModal();
-      setTimeout(function(){if(window.qm3hBagOpen)window.qm3hBagOpen();},420);
-    };});
-};
-/* 包装背包打开：给礼盒格加金色描边与「开启」按钮 */
-var _bag=window.qm3hBagOpen;
-window.qm3hBagOpen=function(){
-  if(_bag)_bag.apply(this,arguments);
-  try{
-    var body=$('mBody');if(!body)return;
-    body.querySelectorAll('.bag-cell').forEach(function(c){
-      var t=(c.querySelector('.bg-name')||{}).textContent||'';
-      if(t.indexOf(window.QM010_GIFT)<0)return;
-      c.classList.add('qm010-gift');
-      var act=c.querySelector('.bg-act');if(!act)return;
-      if(act.querySelector('[data-gift-open]'))return;
-      var b=document.createElement('button');b.className='mini qm010-giftbtn';
-      b.type='button';b.textContent='开启';b.setAttribute('data-gift-open','1');
-      b.onclick=function(e){e.stopPropagation();window.qm010GiftOpen();};
-      act.appendChild(b);
-    });
-  }catch(e){}
-  setTimeout(syncTilebar,60);
-};
-try{var bb=$('btnBag');if(bb)bb.onclick=window.qm3hBagOpen;}catch(e){}
-
-/* ---- 5. 悬赏榜：标注「本榜专属」，空榜给明确诊断而非空话 ---- */
-var _bounty=window.openBounty;
-window.openBounty=function(){
-  if(_bounty)_bounty.apply(this,arguments);
-  try{
-    var b=window.QM3L_BOARD_OVERRIDE||window.board||{};
-    var head=document.querySelector('#mBody .b3l-head');
-    if(head&&!head.querySelector('.qm010-owner')){
-      var s=document.createElement('span');s.className='qm010-owner';
-      s.textContent='· 本榜专属 '+(b.owner||'')+' · 同转数';
-      head.appendChild(s);
-    }
-    var grid=document.querySelector('#mBody .b3l-grid');
-    if(grid&&grid.children.length===0){
-      grid.innerHTML='<div class="kv" style="grid-column:1/-1">'+
-        '榜单为空：服务端未下发同转数任务，请确认已覆盖 v0.1.0 完整包并重启 node server/index.js。</div>';
-    }
-  }catch(e){}
-};
-
-/* ---- 6. 页面健康上报：确认热更版前端真的跑起来了 ---- */
-setTimeout(function(){
-  try{ if(window.QMApp&&window.QMApp.hotfixHealthy)window.QMApp.hotfixHealthy(); }catch(e){}
-},1800);
-})();
-</script>
 
 <script id="qm011Fx">
 (function(){
@@ -8168,250 +7612,6 @@ setTimeout(function(){
 </script>
 
 
-<script id="qm012Net">
-/* ===== v0.1.2：后台保持 / 断网重连 / 现场恢复 =====
-   根因：原来 onclose 只把 #status 改成「连接已断开」，没有重连；
-   且 send() 在 readyState!=1 时直接 toast('未连接') 丢弃意图 → 界面还在、什么也做不了。
-   本层：
-     ① 不主动关闭连接、不弹全屏 Loading；
-     ② 断线按指数退避自动重连，复用原 onmessage，重发 hello（服务端幂等、顶号接管）；
-     ③ 断线期间点的操作暂存队列，收到 snapshot 后按原 event_id 补发（服务端 once 幂等）；
-     ④ 回前台 / online 事件立即探活，半开连接 2.5s 无 pong 主动重连；
-     ⑤ 前台 25s 心跳；被真·顶号才停止重连，避免两端互踢。
-   服务端配合：断线宽限期内保留会话与切磋现场，超时才清理（见 server/index.js）。 */
-(function(){
-'use strict';
-if(typeof document==='undefined')return;
-
-var NET=window.QM_NET={
-  state:'idle', tries:0, queue:[], pendingWs:null, stopped:false,
-  origClick:null, origOnMessage:null, wasLost:false,
-  lastPong:0, lastPing:0, lostAt:0, timer:null,
-  GRACE_HINT:120000
-};
-var BACKOFF=[800,1500,3000,6000,12000,15000];
-function $(id){return document.getElementById(id);}
-function toast(s,warn,ms){try{if(window.toast)window.toast(s,!!warn,ms||1800);}catch(e){}}
-function eid(){try{return (window.eid?window.eid():'e'+Date.now()+'-'+Math.random().toString(36).slice(2));}catch(e){return 'e'+Date.now();}}
-function jitter(n){return Math.round(n*(0.85+Math.random()*0.3));}
-
-/* ---------- 状态胶囊 ---------- */
-var bar=null;
-function ensureBar(){
-  if(bar)return bar;
-  bar=document.createElement('div');bar.id='qmNet';
-  bar.setAttribute('role','status');
-  document.body.appendChild(bar);
-  bar.addEventListener('click',function(){
-    if(!NET.stopped)return;
-    NET.stopped=false;NET.tries=0;cancelTimer();reconnect();
-  });
-  return bar;
-}
-function paint(cls,html){var b=ensureBar();b.className=(cls||'')+' show';b.innerHTML=html;}
-function clearBar(){var b=ensureBar();b.className='';b.innerHTML='';}
-function hideBarSoon(ms){setTimeout(function(){if(NET.state==='online')clearBar();},ms||2200);}
-
-/* ---------- 意图队列 ---------- */
-function enqueue(o,raw){
-  NET.queue.push({o:o,raw:raw,t:Date.now()});
-  if(NET.queue.length>20)NET.queue.shift();
-  paint('warn','操作已暂存 · 恢复后自动补发（'+NET.queue.length+'）');
-}
-function replay(){
-  var q=NET.queue.splice(0),now=Date.now(),n=0;
-  q.forEach(function(it,i){
-    if(now-it.t>45000)return;
-    if(/^(battle_action|spar_action|kaiqiao_hold)$/.test(it.o.type)&&now-it.t>10000)return;
-    setTimeout(function(){
-      var s=(typeof sock!=='undefined')?sock:null;
-      if(s&&s.readyState===1&&NET.state==='online'){try{s.send(it.raw);}catch(e){}}
-    },30*i);
-    n++;
-  });
-  if(n)toast('已补发 '+n+' 条操作',false,2200);
-}
-
-/* ---------- 覆盖 send：断线不再丢操作 ---------- */
-window.send=function(o){
-  if(!o||typeof o!=='object')return false;
-  var s=(typeof sock!=='undefined')?sock:null;
-  var raw;
-  try{raw=JSON.stringify(Object.assign({event_id:eid()},o));}catch(e){return false;}
-  if(o.type==='hello'||o.type==='ping'){
-    if(s&&s.readyState===1){try{s.send(raw);return true;}catch(e){}}
-    return false;
-  }
-  if(NET.state==='online'&&s&&s.readyState===1){
-    try{s.send(raw);return true;}catch(e){}
-  }
-  enqueue(o,raw);
-  return false;
-};
-
-/* ---------- 复用原 onmessage ---------- */
-function wrapMsg(e){
-  try{
-    var m=JSON.parse(e.data);
-    if(m.type==='pong'){NET.lastPong=Date.now();}
-    else if(m.type==='snapshot'){onSnapshot();}
-    else if(m.type==='notice'&&/其他位置登录/.test(String(m.msg||''))){
-      NET.stopped=true;cancelTimer();
-      paint('bad','账号在其他设备登录 · 点此重新连接');
-    }
-  }catch(x){}
-  if(NET.origOnMessage){try{NET.origOnMessage.call(this,e);}catch(err){}}
-}
-function onSnapshot(){
-  var was=NET.wasLost;
-  NET.state='online';NET.tries=0;NET.wasLost=false;
-  NET.lastPong=Date.now();
-  if(was){paint('','✓ 已恢复 · 现场已同步');toast('连接已恢复 · 现场已同步',false,2200);hideBarSoon(2200);}
-  else clearBar();
-  cancelTimer();
-  replay();
-}
-
-/* ---------- 建立 / 重连 ---------- */
-function helloObj(){
-  var g=function(id){var e=$(id);return e?String(e.value||''):'';};
-  return {type:'hello',account_id:g('aid').trim(),password:g('pass'),
-    code:g('code').trim(),nick:g('nick').trim(),gender:g('gender'),birth:g('birth')};
-}
-function cancelTimer(){if(NET.timer){clearTimeout(NET.timer);NET.timer=null;}}
-function schedule(){
-  cancelTimer();
-  var d=BACKOFF[Math.min(NET.tries,BACKOFF.length-1)];
-  NET.timer=setTimeout(function(){NET.timer=null;reconnect();},jitter(d));
-}
-function open(){
-  if(NET.stopped)return;
-  /* 上一轮半开连接先收掉，避免多连接并存 / 两端互踢 */
-  var prev=NET.pendingWs;
-  if(prev&&NET.state!=='online'){
-    try{prev.onclose=null;prev.onerror=null;prev.close();}catch(err){}
-  }
-  var u=$('url')?String($('url').value||'').trim():'';
-  if(!u)u='offline://local';
-  var h=helloObj();
-  if(!h.account_id&&!window.__QM_TAP_PKT){paint('bad','缺少账号 · 点此重试');NET.stopped=true;return;}
-  var ws;
-  try{ws=new WebSocket(u);}catch(err){schedule();return;}
-  try{sock=ws;}catch(err){}       /* 同步全局词法变量，供其它脚本里的 send 判定 */
-  NET.pendingWs=ws;
-  ws.onmessage=wrapMsg;
-  ws.onopen=function(){
-    NET.handshakeAt=Date.now();
-    if(window.__QM_TAP_PKT){
-      var pkt=window.__QM_TAP_PKT; window.__QM_TAP_PKT=null;
-      try{ws.send(JSON.stringify(Object.assign({event_id:eid()},pkt)));}catch(err){}
-      return;
-    }
-    try{ws.send(JSON.stringify(Object.assign({event_id:eid()},h)));}catch(err){}
-  };
-  ws.onclose=function(){lost(ws);};
-  ws.onerror=function(){};        /* onclose 统一处理，避免双触发 */
-  /* 握手超时：半开连接 9 秒没拿到 snapshot 就重来 */
-  setTimeout(function(){
-    if(NET.pendingWs===ws&&NET.state!=='online'){
-      try{ws.close();}catch(err){lost(ws);}
-    }
-  },9000);
-}
-function reconnect(){
-  if(NET.stopped)return;
-  if(typeof navigator!=='undefined'&&navigator.onLine===false){
-    paint('warn','网络不可用 · 等待网络恢复');
-    return;
-  }
-  NET.tries++;
-  paint('warn','<span class="qm-net-spin"></span>正在重连 · 第 '+NET.tries+' 次');
-  open();
-  schedule();                    /* 兜底：这次没成，继续退避 */
-}
-function lost(ws){
-  if(NET.pendingWs!==ws)return;   /* 旧连接被新连接接管，忽略 */
-  if(NET.stopped)return;
-  NET.state='offline';NET.wasLost=true;NET.lostAt=Date.now();
-  paint('warn','<span class="qm-net-spin"></span>连接已断开 · 正在重连');
-  cancelTimer();
-  schedule();
-}
-function probe(){
-  /* 还没点过登录 / 正在首次握手：不探活，否则会被误判成「缺少账号」锁死 */
-  if(NET.state==='idle'||NET.state==='connecting')return;
-  if(NET.state==='offline'){cancelTimer();reconnect();return;}
-  var s=(typeof sock!=='undefined')?sock:null;
-  if(!s||s.readyState!==1){cancelTimer();reconnect();return;}
-  NET.lastPing=Date.now();
-  try{s.send(JSON.stringify({event_id:eid(),type:'ping'}));}catch(e){try{s.close();}catch(x){}return;}
-  setTimeout(function(){
-    if(NET.state==='online'&&NET.lastPong<NET.lastPing&&NET.pendingWs===s){
-      try{s.close();}catch(e){}
-    }
-  },2500);
-}
-
-/* ---------- 接管首次连接（保留原校验 / 启动屏行为） ---------- */
-var btn=$('connect');
-if(btn&&btn.onclick){
-  var orig=btn.onclick;
-  NET.origClick=orig;
-  btn.onclick=function(){
-    var prevS=(typeof sock!=='undefined')?sock:null;
-    NET.stopped=false;NET.tries=0;NET.state='connecting';
-    var r=orig.call(this);
-    var s=(typeof sock!=='undefined')?sock:null;
-    if(prevS&&prevS!==s){try{prevS.onclose=null;prevS.close();}catch(err){}}
-    if(s){
-      NET.origOnMessage=s.onmessage;
-      NET.pendingWs=s;
-      s.onmessage=wrapMsg;
-      s.onclose=function(){lost(s);};
-      s.onerror=function(){toast('连接错误',true);};
-    }
-    return r;
-  };
-}
-
-/* ---------- 回前台 / 网络事件：秒级探活 ---------- */
-document.addEventListener('visibilitychange',function(){
-  if(!document.hidden)probe();
-});
-window.addEventListener('online',function(){NET.stopped=false;probe();});
-window.addEventListener('offline',function(){
-  if(NET.state==='online')paint('warn','网络已断开 · 等待恢复');
-});
-/* 前台心跳：25s 一次，7s 无 pong 视为半开 */
-setInterval(function(){
-  if(document.hidden)return;
-  if(NET.state!=='online')return;
-  var s=(typeof sock!=='undefined')?sock:null;
-  if(!s||s.readyState!==1)return;
-  NET.lastPing=Date.now();
-  try{s.send(JSON.stringify({event_id:eid(),type:'ping'}));}catch(e){return;}
-  setTimeout(function(){
-    if(NET.state==='online'&&NET.lastPong<NET.lastPing&&NET.pendingWs===s){
-      try{s.close();}catch(e){}
-    }
-  },7000);
-},25000);
-
-/* ---------- 自检探针（供视口自检 / 协议自检读取） ---------- */
-window.QM012_INFO=function(){
-  var s=(typeof sock!=='undefined')?sock:null;
-  return {ready:1,state:NET.state,tries:NET.tries,queued:NET.queue.length,
-    stopped:NET.stopped,readyState:s?s.readyState:-1,
-    bar:bar?{cls:bar.className,txt:bar.textContent}:null,
-    hasOrig:!!NET.origOnMessage};
-};
-window.QM012_TEST={
-  drop:function(){var s=(typeof sock!=='undefined')?sock:null;if(s)try{s.close();}catch(e){}},
-  probe:probe,
-  info:function(){return window.QM012_INFO();}
-};
-})();
-</script>
 
 
 
@@ -8437,7 +7637,7 @@ var CFG=window.QM013_CFG={
   SETTLE_MS:170,        /* 到 100 的结算定格 */
   RESET_MS:230,         /* 新回合归零的过渡，避免「啪」一下 */
   COMBO_GAP:190,        /* 组合逐段飘字间隔 */
-  KAI_STEP_PER_SEC:5,   /* 与服务端 1s=5步 同频，但本地连续 */
+  KAI_STEP_PER_SEC:5,   /* 与 1s=5步 同频，但本地连续 */
   KAI_SOFT:0.28,        /* 松手后向权威步数软收敛 */
   PREDICT_MS:900        /* 预落点最长保留（快照通常 200ms 内到） */
 };
@@ -8570,7 +7770,7 @@ function stepKai(dt,m){
   }
 }
 
-/* R4：按住状态本地维护，按下即走，不等 1 秒一次的服务端回推 */
+/* R4：按住状态本地维护，按下即走，不等 1 秒一次的回推 */
 function isHold(e){return !!(e&&e.target&&e.target.closest&&e.target.closest('#hold'));}
 document.addEventListener('pointerdown',function(e){if(isHold(e))localHold=true;},true);
 ['pointerup','pointerleave','pointercancel'].forEach(function(ev){
@@ -8650,7 +7850,7 @@ document.addEventListener('click',function(e){
   if(typeof t.onclick!=='function')return;        /* 只处理可移动格，守卫格不预测 */
     clearPredict();
     /* 同源寻路第一格：纯视觉把人物标记挪过去，绝不写 window.me / window.tile。
-       服务端快照到达时 renderMap() 重建网格即自然收敛；第一格与服务端 BFS
+       本地快照到达时 renderMap() 重建网格即自然收敛；第一格与本地寻路
        必然一致，因此不存在「拉回动画」。算不出路径则退回只做预落点高亮。 */
     var moved=false;
     try{
@@ -8711,535 +7911,5 @@ window.QM013_TEST={
 </script>
 
 
-<script id="qm016Native">
-/* ===== v0.1.5 · D 档 / 6b 原生能力接入层 =====
-   全部调用都做优雅降级：旧 APK(16) 没有新桥方法时整段静默跳过，
-   所以 v0.1.5 热更仍可下发给 min_native=16 的老包，不强制升级。
-
-   边界（写死，别被后续改动无意破坏）：
-     · 不接管 send / 不裁决数值 / 不推进世界时钟 —— 仍是服务端权威。
-     · 离线只做「只读现场 + 标识 + 操作暂存提示」；断线补发沿用 v0.1.2 的 NET.queue。
-       遇怪结果、掉落、战斗结算、WORLD.days 全在服务端，离线一律不本地定稿。
-     · 不把原生 VSYNC 时间戳强灌进 rAF（双时间轴会漂移），只提供单调时钟
-       与帧节拍观测；A 档的 Math.min(60,dt) 已是防跳保护。 */
-(function(){
-'use strict';
-if(typeof document==='undefined'||typeof window==='undefined')return;
-var NAT=(function(){try{return (window.QMApp&&typeof window.QMApp==='object')?window.QMApp:null;}catch(e){return null;}})();
-function call(name,def){try{return NAT&&typeof NAT[name]==='function'?NAT[name]():def;}catch(e){return def;}}
-
-/* ---------- 单调时钟（不受系统时间被改影响）---------- */
-window.QM_NOW=function(){
-  var v=call('monotonicNow',null);
-  return (typeof v==='number'&&v>=0)?v:((typeof performance!=='undefined'&&performance.now)?performance.now():Date.now());
-};
-/* ---------- VSYNC 帧节拍观测（原生每秒汇总一次）---------- */
-window.QM_VSYNC_INFO={fps:null,slow:0,ts:0,updates:0};
-window.QM_VSYNC=function(d){
-  try{
-    if(!d||typeof d!=='object')return;
-    window.QM_VSYNC_INFO.fps=(typeof d.fps==='number')?d.fps:window.QM_VSYNC_INFO.fps;
-    window.QM_VSYNC_INFO.slow=Number(d.slow)||0;
-    window.QM_VSYNC_INFO.ts=Number(d.ts)||0;
-    window.QM_VSYNC_INFO.updates++;
-  }catch(e){}
-};
-window.QM_INTEGRITY={ok:call('isIntegrityOk',true),status:String(call('getIntegrityStatus','未启用（浏览器/旧壳）')||'')};
-window.QM_NATIVE_INFO=function(){
-  return {ready:1,edition:String(call('getNativeEdition','web')||'web'),
-    hasBridge:!!NAT,monotonicNow:window.QM_NOW(),
-    vsync:window.QM_VSYNC_INFO,integrity:window.QM_INTEGRITY,
-    offline:!!document.body.classList.contains('qm-offline'),
-    serverUrl:String(call('getServerUrl','')||''),
-    inviteCode:String(call('getInviteCode','')||'')};
-};
-
-/* ---------- 地址 / 邀请码下发纠偏（手动 > 下发 > 编译期）---------- */
-function applyConfig(){
-  try{
-    var u=document.getElementById('url');
-    var su=String(call('getServerUrl','')||'').trim();
-    var unlocked=false;
-    try{unlocked=localStorage.getItem('qm3l_url_unlocked')==='1';}catch(e){}
-    if(u&&su&&!unlocked&&/^ws:\/\//.test(su)&&su!==String(u.value||'').trim()){
-      u.value=su;
-      u.setAttribute('placeholder',su);
-      var tip=document.getElementById('qm3lUrlTip');
-      if(tip&&window.QM3L_READY)tip.innerHTML='服务器地址已由服务端下发：<b>'+su.replace(/</g,'&lt;')+'</b> · 已锁定';
-    }
-    var code=document.getElementById('code');
-    var ic=String(call('getInviteCode','')||'').trim();
-    /* 只在仍是内置占位码时覆盖，绝不盖掉玩家手填的码 */
-    if(code&&ic&&String(code.value||'').trim()==='QINGMAO-2026'&&ic!=='QINGMAO-2026'){
-      code.value=ic;
-    }
-  }catch(e){}
-}
-
-/* ---------- 离线只读态 ---------- */
-var bar=null,offline=false;
-function ensureBar(){
-  if(bar)return bar;
-  bar=document.createElement('div');
-  bar.id='qmOfflineBar';
-  bar.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:99998;'
-    +'padding:5px 10px;text-align:center;font-size:11px;line-height:1.5;'
-    +'background:rgba(11,16,20,.94);color:#e8c56a;border-top:1px solid #2a343c;'
-    +'pointer-events:none;display:none';
-  document.body.appendChild(bar);
-  return bar;
-}
-function setOffline(on){
-  if(on===offline)return;
-  offline=on;
-  var b=ensureBar();
-  if(on){
-    document.body.classList.add('qm-offline');
-    b.innerHTML='离线 · 只读现场；操作已暂存，重连后自动补发（遇怪 / 掉落 / 战斗结果仍由服务端裁决）';
-    b.style.display='block';
-    try{window.dispatchEvent(new CustomEvent('qm:offline',{detail:{offline:true}}));}catch(e){}
-  }else{
-    document.body.classList.remove('qm-offline');
-    b.style.display='none';
-    try{window.dispatchEvent(new CustomEvent('qm:offline',{detail:{offline:false}}));}catch(e){}
-  }
-}
-function probe(){
-  /* 原生网络判定优先；浏览器环境回退 navigator.onLine */
-  var nav=(typeof navigator!=='undefined'&&typeof navigator.onLine==='boolean')?navigator.onLine:true;
-  var ok=call('isNetworkAvailable',nav);
-  setOffline(ok===false);
-}
-function init(){
-  applyConfig();
-  probe();
-  try{
-    window.addEventListener('online',probe);
-    window.addEventListener('offline',probe);
-    document.addEventListener('visibilitychange',function(){
-      if(!document.hidden){
-        probe();
-        try{window.dispatchEvent(new CustomEvent('qm:vsync-resume',{detail:{ts:window.QM_NOW()}}));}catch(e){}
-      }
-    });
-  }catch(e){}
-  /* 桥接不可用时也有基本的浏览器 online/offline 覆盖；轮询兜底 3 秒 */
-  setInterval(probe,3000);
-}
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);
-else init();
-})();
-</script>
-<script id="qm015Patch">
-/* ===== v0.1.4 · 步骤 6 差量推流（客户端应用端） =====
-   服务端按能力分流：只有 hello 声明 caps.patch=1 的客户端才收 type:'patch'；
-   老包 / 浏览器老页永远收原样全量 snapshot，零新增字段。
-   本层把 patch 还原成完整 snapshot 对象，由 qm014 改写 e.data，
-   整条 onmessage 链路（wrapMsg → origOnMessage → 游戏 render）完全透明。 */
-(function(){
-'use strict';
-var CACHE=null, REV=-1;
-var ST={full:0,patch:0,ops:0,dels:0,fallback:0,errors:0};
-function setPath(o,p,v){
-  var cur=o;
-  for(var i=0;i<p.length-1;i++){
-    var k=p[i];
-    if(!cur[k]||typeof cur[k]!=='object')cur[k]={};
-    cur=cur[k];
-  }
-  cur[p[p.length-1]]=v;
-}
-function delPath(o,p){
-  var cur=o;
-  for(var i=0;i<p.length-1;i++){
-    var k=p[i];
-    if(!cur||typeof cur[k]!=='object')return;
-    cur=cur[k];
-  }
-  if(cur&&p.length)delete cur[p[p.length-1]];
-}
-function requestFull(){
-  ST.fallback++;
-  try{
-    /* net_full_sync 在 qm014 的排除列表里 → 不带 net_seq，服务端按原路径清基线回全量 */
-    if(typeof window.send==='function')window.send({type:'net_full_sync'});
-  }catch(e){ST.errors++;}
-}
-window.QM_PATCH_APPLY=function(m){
-  if(!m||m.type!=='patch')return null;
-  if(m.full){                       /* 基线帧：整份权威 snapshot */
-    CACHE=m.full; REV=m.rev; ST.full++;
-    return CACHE;
-  }
-  if(!CACHE||m.base!==REV){ requestFull(); return null; }
-  var ops=m.ops||[],del=m.del||[],i;
-  for(i=0;i<del.length;i++)delPath(CACHE,del[i]);
-  for(i=0;i<ops.length;i++)setPath(CACHE,ops[i][0],ops[i][1]);
-  REV=m.rev; ST.patch++; ST.ops+=ops.length; ST.dels+=del.length;
-  return CACHE;
-};
-window.QM_PATCH_RESET=function(){CACHE=null;REV=-1;};
-window.QM_PATCH_INFO=function(){return {ready:1,rev:REV,hasCache:!!CACHE,stats:ST};};
-})();
-</script>
-<script id="qm017Tap">
-/* ===== v0.1.5 · Tap 登录接入（前端层）=====
-   链路：PrivacyGate(两按钮) → TapBridge.initOnce(同意后/一次) → 本层按钮
-        → QMApp.tapLogin(scope) → QM_TAP_RESULT → 服务端 tap_login
-        → account_map 映射回既有 accountId → 走原有 hello/session。
-
-   硬约束（逐条对照《客户端开发清单》与《双轨账号补充条款》）：
-     · 不接管 send 的裁决逻辑；只在「拒绝隐私」时丢弃 telemetry 上报帧。
-     · 不假设申请了 basic_info 就一定拿到；scopes 一律以实际返回为准。
-     · 登录错误码只透传 code/msg，不造枚举、不串合规认证回调码
-       （500 / 1000 / 1030 / 1050 属于另一套流程）。
-     · 双轨：accountId 是唯一主键；openid 只做映射列，不进 netlog / anchors 文件名。
-     · 拒绝 / 取消 / 失败 / 适配点未补齐 → 统一落到自建二级入口，不循环弹窗。
-     · 老 APK / 浏览器无原生桥时整段优雅降级，自建入口照常可玩。 */
-(function(){
-'use strict';
-if(typeof document==='undefined'||typeof window==='undefined')return;
-var NAT=(function(){try{return (window.QMApp&&typeof window.QMApp==='object')?window.QMApp:null;}catch(e){return null;}})();
-function call(name,def){try{return NAT&&typeof NAT[name]==='function'?NAT[name]():def;}catch(e){return def;}}
-
-/* 浏览器端（无原生桥）不是 App 首次启动场景：不显示 Tap 按钮、不拦埋点；
-   原生隐私门控由 PrivacyGate 负责，这里只做能力探测。 */
-var HAS_BRIDGE=!!NAT;
-var ACCEPTED=HAS_BRIDGE?(call('privacyAccepted',false)===true):true;
-var TAP_READY=HAS_BRIDGE&&ACCEPTED&&(call('tapConfigured',false)===true);
-window.QM_TAP_INFO=function(){
-  return {ready:1,hasBridge:HAS_BRIDGE,accepted:ACCEPTED,tapConfigured:TAP_READY,
-    privacyDecision:String(call('privacyDecision','')||''),
-    tapState:String(call('tapState','')||''),
-    silentReady:(call('tapSilentReady',false)===true),
-    cachedScopes:String(call('tapCachedScopes','')||''),
-    telemetryBlocked:!ACCEPTED};
-};
-
-/* ---------- 同意前/拒绝后零采集：拦截 telemetry ----------
-   qm014 的 report() 调的是它闭包里的 baseSend；本脚本排在 qm014 之前，
-   所以那个 baseSend 正好指向下面这层包装。其余意图全部原样透传。 */
-var baseSend=window.send;
-window.send=function(o){
-  try{ if(o&&typeof o==='object'&&o.type==='telemetry'&&!ACCEPTED)return false; }catch(e){}
-  return baseSend?baseSend.call(this,o):undefined;
-};
-
-/* ---------- UI ---------- */
-function hint(msg){
-  var e=document.getElementById('qmTapHint');
-  if(!e)return;
-  e.textContent=msg||'';e.style.display=msg?'block':'none';
-}
-var SELF_NODES=[],KEEP=['qmTapLogin','qmTapHint','qmSelfEntry'];
-function showTapBtn(on){var b=document.getElementById('qmTapLogin');if(b)b.style.display=on?'':'none';}
-function applySelf(on){
-  SELF_NODES.forEach(function(el){
-    try{el.style.display=on?(el.__qmDisp||''):'none';}catch(e){}
-  });
-}
-function openSelf(){
-  var d=document.getElementById('qmSelfEntry');
-  if(d)d.open=true;
-  applySelf(true);
-}
-/* 在登录表单美化脚本（同步执行，login.insertBefore(form,connect)）之后收集，
-   只改 style.display，不改变任何父子关系 —— 避免破坏既有脚本的 DOM 假设。 */
-function collectSelf(){
-  var login=document.getElementById('login');if(!login)return;
-  Array.prototype.forEach.call(login.children,function(el){
-    if(!el||KEEP.indexOf(el.id)>=0||el.tagName==='H2')return;
-    el.__qmDisp=el.style.display||'';
-    SELF_NODES.push(el);
-    el.style.display='none';
-  });
-  var d=document.getElementById('qmSelfEntry');
-  if(d)d.addEventListener('toggle',function(){applySelf(d.open);});
-}
-
-function initUI(){
-  showTapBtn(TAP_READY);
-  if(!HAS_BRIDGE)return;                       /* 浏览器 / 旧壳：什么都不做 */
-  if(!ACCEPTED){
-    hint('已拒绝隐私政策：未启用 TapTap 登录，可通过下方「账号 / 设置」使用应用内账号正常游玩。');
-    openSelf();return;
-  }
-  if(!TAP_READY){
-    hint('TapTap 登录暂不可用（凭证未配置或初始化未完成），请使用应用内账号。');
-    openSelf();return;
-  }
-  /* 静默登录：SDK 本机登录态有效 → 自动无感重新取一次最新 Access Token。
-     不缓存 token、不填表单点 hello（Tap 账号无密码，会卡在密码校验）；
-     统一走 tap_login 闭环，仍由服务端自行换 openid。 */
-  var silent=call('tapSilentReady',false)===true;
-  var cached='';
-  try{cached=localStorage.getItem('qm_tap_account_id')||'';}catch(e){}
-  if(silent&&cached){
-    hint('已恢复上次登录态，正在校验…');
-    setTimeout(function(){try{NAT.tapLogin('basic_info');}catch(e){fail(0,'静默登录异常');}},60);
-    return;
-  }
-  if(silent&&!cached){ try{NAT.tapClearSession();}catch(e){} }  /* 清态，展示登录页 */
-}
-
-/* ---------- 登录按钮：只有用户手动点击才拉起 ---------- */
-function onClick(){
-  if(!TAP_READY){hint('TapTap 登录暂不可用，请使用应用内账号。');openSelf();return;}
-  hint('正在拉起 TapTap 登录…');
-  try{NAT.tapLogin('basic_info');}catch(e){fail(0,'桥接异常');}
-}
-function fail(code,msg){
-  /* 只透传，不解释平台码、不循环弹窗 */
-  hint('TapTap 登录未完成（'+String(code||0)+' '+String(msg||'')+'），已为你保留应用内账号入口。');
-  openSelf();
-}
-
-/* 原生回调入口（TapBridge.tapLogin 调 evaluateJavascript）。
-   token 是 Access Token **整包 JSON 字符串**，不是单个 access_token 值。 */
-window.QM_TAP_RESULT=function(state,code,msg,token,scopes,openid,unionid){
-  try{
-    var st=String(state||'');
-    if(st==='PENDING_OFFICIAL_DOC'){   /* 旧占位包兜底 */
-      hint('TapTap 登录尚待官方登录章节核对完成，已为你保留应用内账号入口。');
-      openSelf();return;
-    }
-    if(st!=='OK'&&st!=='SUCCESS'){
-      if(st==='CANCELLED')hint('已取消 TapTap 授权，可使用应用内账号继续。');
-      else fail(code,msg||st);
-      openSelf();return;
-    }
-    var j=null;
-    try{ j=JSON.parse(String(token||'')); }catch(e){ j=null; }
-    if(!j||!j.kid||!j.mac_key){fail(0,'身份数据不完整');return;}
-    /* 只把整包交给服务端；openid/unionid 一律不用，服务端自行向平台换回。
-       scopes 以 SDK 实际返回为准，不假设申请了就一定有。 */
-    var pkt={type:'tap_login',kid:String(j.kid),token_type:String(j.token_type||''),
-      mac_key:String(j.mac_key),mac_algorithm:String(j.mac_algorithm||''),
-      scopes:j.scopes||[],client_id:String(j.client_id||''),
-      requested_scope:'basic_info'};
-    window.__QM_TAP_PKT=pkt;
-    var b=document.getElementById('connect');
-    if(!b){fail(0,'登录入口不可用');return;}
-    /* 自建入口被折叠隐藏时，.click() 的事件派发可能被页面其它全局 click 监听干扰；
-       直接调用 onclick 更稳（8339 的 NET 包装内部也是 orig.call(this)，语义一致）。 */
-    try{
-      if(typeof b.onclick==='function')b.onclick.call(b);
-      else b.click();
-    }catch(e){ fail(0,'连接失败');return; }
-    setTimeout(hookAck,0);           /* 挂 ack 监听，不覆盖既有 onmessage 链 */
-    hint('身份已获取，正在连接并校验…');
-  }catch(e){fail(0,String(e&&e.message||'回调异常'));}
-};
-
-/* 独立 addEventListener('message') 收 tap_login_ack，不碰原 onmessage / NET.wrapMsg */
-function hookAck(){
-  var s=(typeof sock!=='undefined')?sock:null;
-  if(!s||s.__qmTapHooked)return;
-  s.__qmTapHooked=true;
-  try{
-    s.addEventListener('message',function(e){
-      try{
-        var m=JSON.parse(e.data);
-        if(m&&m.type==='tap_login_ack'&&window.QM_TAP_LOGIN_ACK)window.QM_TAP_LOGIN_ACK(m);
-      }catch(x){}
-    });
-  }catch(e){}
-}
-
-/* 服务端 tap_login_ack：会话已由服务端在 tap_login 里直接建立（build + snapshot 已下发）。
-   fallback=true 表示平台拒绝/出网异常 → 清本地登录态，落自建入口，不白屏。 */
-window.QM_TAP_LOGIN_ACK=function(m){
-  try{
-    if(!m)return;
-    if(m.ok&&m.accountId){
-      /* 只回填表单供断线重连 hello 使用，绝不再点 connect（避免二次 hello 顶号） */
-      try{
-        localStorage.setItem('qm_tap_account_id',String(m.accountId));
-        localStorage.setItem('qm_tap_nick',String(m.nick||''));
-        localStorage.setItem('qm_tap_code',String(m.code||''));
-      }catch(e){}
-      var set=function(id,v){var e=document.getElementById(id);if(e){e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));}};
-      set('aid',String(m.accountId)); set('nick',String(m.nick||'')); set('code',String(m.code||''));
-      hint(m.created?'TapTap 建号成功 · 原有存档与历史记录保持不变':'已绑定游戏账号 · 原有存档与历史记录保持不变');
-    }else{
-      /* 判据 6：失效 Token 清登录态，避免下次静默又拿失效态重试 */
-      try{NAT.tapClearSession();}catch(e){}
-      try{
-        localStorage.removeItem('qm_tap_account_id');
-        localStorage.removeItem('qm_tap_nick');
-        localStorage.removeItem('qm_tap_code');
-      }catch(e){}
-      hint('TapTap 身份暂未绑定成功（'+String(m.reason||'降级')+'），已为你保留应用内账号入口。');
-      openSelf();
-    }
-  }catch(e){openSelf();}
-};
-
-function bind(){
-  try{
-    var b=document.getElementById('qmTapLogin');
-    if(b)b.addEventListener('click',onClick);
-  }catch(e){}
-  /* 只有原生 App（有桥）才收起自建入口；浏览器 / 旧壳保持原样可玩 */
-  if(HAS_BRIDGE)collectSelf();
-  initUI();
-}
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind);
-else bind();
-})();
-</script>
-<script id="qm014Telemetry">
-/* ===== v0.1.3 · C-1 / L0 埋点基线 + L1 附加字段 =====
-   只观测、不裁决：不写权威坐标、不改渲染、不做本地推演（那是 C-2）。
-   net_seq 只是附加字段；服务端不认识时自动降级，老路径一寸不动。 */
-(function(){
-'use strict';
-if(typeof document==='undefined'||typeof window==='undefined')return;
-
-var CFG=window.QM014_CFG={
-  REPORT_MS:12000,      /* 埋点批量上报间隔 */
-  STALL_MS:600,         /* 相邻 snapshot 超过该间隔计一次卡点 */
-  MAX_SAMPLES:240,      /* 单批样本上限，防内存增长 */
-  EVENT_REPLY_MAX:120
-};
-var S=window.QM014={
-  enabled:false,        /* 服务端支持 C-1 才翻 true（优雅降级） */
-  seq:0, last:0, intents:0, corrections:0, rejects:0, stalls:0,
-  rtt:[], firstFrame:[], snapBytes:[], errors:[], events:[],
-  pendingFirst:0, lastSnap:0, sessionStart:Date.now(),
-  build:'', accountId:'', wsWrapped:false, reports:0
-};
-function day(){return new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);}
-function push(a,v){if(!Array.isArray(a))return;a.push(v);if(a.length>CFG.MAX_SAMPLES)a.shift();}
-function num(v){v=Number(v);return isFinite(v)&&v>=0&&v<30000?v:null;}
-
-/* ---------- 包装 WebSocket：拿 snapshot 字节 / 到达时刻 / 拒绝回执 ---------- */
-var OrigWS=window.WebSocket;
-if(typeof OrigWS==='function'){
-  function Wrapped(url,protocols){
-    var w=(protocols===undefined)?new OrigWS(url):new OrigWS(url,protocols);
-    try{
-      w.addEventListener('message',onMsg);
-      w.addEventListener('close',function(){push(S.errors,'ws_close');});
-      w.addEventListener('error',function(){push(S.errors,'ws_error');});
-    }catch(e){}
-    /* v0.1.4：重连必清差量缓存，服务端新 client 也无基线 → 首帧自然回 full */
-    if(window.QM_PATCH_RESET)try{window.QM_PATCH_RESET();}catch(e){}
-    return w;
-  }
-  Wrapped.prototype=OrigWS.prototype;
-  ['CONNECTING','OPEN','CLOSING','CLOSED'].forEach(function(k){
-    try{Object.defineProperty(Wrapped,k,{value:OrigWS[k],enumerable:true});}catch(e){}
-  });
-  try{window.WebSocket=Wrapped;S.wsWrapped=true;}catch(e){}
-}
-
-function onMsg(e){
-  var raw=(e&&e.data)||'';
-  if(typeof raw!=='string')return;
-  push(S.snapBytes,raw.length);        /* 真实网络下行字节：patch 帧的原始长度 */
-  var m;try{m=JSON.parse(raw);}catch(x){return;}
-  /* v0.1.4 差量：patch → 完整 snapshot，改写 e.data 让后续所有监听器透明 */
-  if(m.type==='patch'){
-    var full=null;
-    try{ full=window.QM_PATCH_APPLY?window.QM_PATCH_APPLY(m):null; }catch(err){}
-    if(!full)return;                  /* 基线缺失已自动请求全量，本帧丢弃 */
-    try{
-      raw=JSON.stringify(full);
-      Object.defineProperty(e,'data',{value:raw,configurable:true});
-    }catch(err){ return; }
-    m=full;                            /* 后续 net_seq / ack / snapshot 判断按完整快照走 */
-  }
-  /* 服务端带 net_seq → C-1 已部署，启用新协议；顺手续号（重连/顶号自动恢复） */
-  if(m.net_seq&&typeof m.net_seq.last==='number'){
-    S.enabled=true;S.last=m.net_seq.last;
-    S.seq=Math.max(S.seq,m.net_seq.last+1);
-  }
-  if(m.type==='build'&&m.build_id)S.build=String(m.build_id);
-  if(m.net_ack){
-    var r=num(Date.now()-m.net_ack.ct);
-    if(r!=null)push(S.rtt,r);
-  }
-  if(m.type==='net_reject'){
-    S.rejects++;S.corrections++;
-    S.last=Number(m.last_processed_seq)||S.last;
-    S.seq=Math.max(S.seq,S.last+1);   /* 静默对齐，不做回滚动画（C-1 无推演） */
-    push(S.errors,'net_reject:'+String(m.reason||''));
-  }
-  if(m.type==='net_events'&&Array.isArray(m.events)){
-    S.events=m.events.slice(-CFG.EVENT_REPLY_MAX);
-  }
-  if(m.type==='snapshot'){
-    var now=Date.now();
-    if(S.lastSnap&&now-S.lastSnap>CFG.STALL_MS)S.stalls++;
-    S.lastSnap=now;
-    if(S.pendingFirst){var f=num(now-S.pendingFirst);if(f!=null)push(S.firstFrame,f);S.pendingFirst=0;}
-    if(m.player&&m.player.accountId)S.accountId=String(m.player.accountId);
-  }
-}
-
-/* ---------- 包装 window.send：只给「已启用」的业务意图附加 net_seq ---------- */
-var baseSend=window.send;
-window.send=function(o){
-  try{
-    /* v0.1.4：能力协商。老包不带该字段，服务端永远回全量 */
-    if(o&&typeof o==='object'&&o.type==='hello'&&!o.caps){
-      o=Object.assign({},o,{caps:{patch:1}});
-    }
-    if(o&&typeof o==='object'&&S.enabled&&S.seq>0&&
-       ['hello','ping','pong','telemetry','net_events_since','net_full_sync'].indexOf(o.type)<0){
-      o=Object.assign({},o,{net_seq:S.seq++,ct:Date.now()});
-      S.intents++;S.pendingFirst=Date.now();
-    }
-  }catch(e){}
-  return baseSend?baseSend.call(this,o):undefined;
-};
-
-/* ---------- 报错采集 ---------- */
-window.addEventListener('error',function(e){
-  push(S.errors,'js:'+String((e&&e.message)||'error').slice(0,110));});
-window.addEventListener('unhandledrejection',function(e){
-  push(S.errors,'rej:'+String((e&&e.reason&&e.reason.message)||e.reason||'').slice(0,110));});
-document.addEventListener('visibilitychange',function(){
-  if(document.visibilityState==='hidden')report();});
-window.addEventListener('pagehide',report);
-
-/* ---------- 批量上报（带外帧，不参与权威序号） ---------- */
-function report(){
-  if(!S.enabled||!baseSend)return;
-  var m={day:day(),accountId:S.accountId,sessionMs:Date.now()-S.sessionStart,
-    rtt:S.rtt.slice(),firstFrame:S.firstFrame.slice(),
-    corrections:S.corrections,intents:S.intents,snapBytes:S.snapBytes.slice(),
-    stalls:S.stalls,errors:S.errors.slice(),build:S.build};
-  S.rtt=[];S.firstFrame=[];S.snapBytes=[];S.errors=[];
-  S.corrections=0;S.intents=0;S.stalls=0;S.reports++;
-  try{baseSend({type:'telemetry',metrics:m});}catch(e){}
-}
-setInterval(report,CFG.REPORT_MS);
-
-/* ---------- 事件流读取口子（C-2 重放 / C-3 差量会用它） ---------- */
-function eventsSince(since){
-  if(!S.enabled||!baseSend)return false;
-  try{baseSend({type:'net_events_since',since:Number(since)||0});return true;}catch(e){return false;}
-}
-
-/* ---------- 自检探针 ---------- */
-window.QM014_INFO=function(){
-  return {ready:1,enabled:S.enabled,wsWrapped:S.wsWrapped,seq:S.seq,last:S.last,
-    intents:S.intents,corrections:S.corrections,rejects:S.rejects,stalls:S.stalls,
-    reports:S.reports,rttN:S.rtt.length,firstFrameN:S.firstFrame.length,
-    snapBytesN:S.snapBytes.length,errorsN:S.errors.length,eventsN:S.events.length,
-    accountId:S.accountId,build:S.build,cfg:CFG};
-};
-window.QM014_TEST={
-  report:report,eventsSince:eventsSince,
-  reset:function(){S.rtt=[];S.firstFrame=[];S.snapBytes=[];S.errors=[];
-    S.corrections=0;S.intents=0;S.stalls=0;S.rejects=0;},
-  /* 供验收在不连服务端时验证降级逻辑 */
-  onFrame:function(m){onMsg({data:JSON.stringify(m)});},
-  info:function(){return window.QM014_INFO();}
-};
-})();
-</script>
 </body>
 </html>

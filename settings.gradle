@@ -5,15 +5,8 @@ pluginManagement {
         gradlePluginPortal()
     }
 }
-dependencyResolutionManagement {
-    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories {
-        // TapSDK 4.11.1+ 产物托管于官方 Maven；必须放在 google() / mavenCentral() 之前，
-        // 后两者仍需保留用于拉取第三方传递依赖。
-        maven { url 'https://tapsdk-files.tapimg.com/android/maven' }
-        google()
-        mavenCentral()
-    }
-}
-rootProject.name = 'QingMaoAndroid'
+
+// 纯离线壳零外部依赖：不再需要依赖解析仓库配置，
+// 也不再配置任何第三方 Maven 仓库。
+rootProject.name = 'QingMaoOffline'
 include ':app'

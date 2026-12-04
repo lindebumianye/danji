@@ -2,41 +2,9 @@ plugins {
     id 'com.android.application'
 }
 
-// —— 内置默认服务器地址（App 内可改；优先级：环境变量 > -P > gradle.properties）——
-// 【离线自测分支】默认值改为 offline://local：它不是一个可连接地址，
-// 前端 offline-shim.js 已把 window.WebSocket 换成本地替身，零出网、零 8787。
-def serverUrl = (System.getenv('QM_SERVER_URL') ?: project.findProperty('QM_SERVER_URL')
-        ?: 'offline://local').toString().trim()
-def appVersion = (project.findProperty('QM_APP_VERSION') ?: '1.0.0').toString().trim()
+// 纯离线单机自测包：没有任何服务器地址、凭证、签名指纹、邀请码的注入。
+def appVersionName = (project.findProperty('QM_APP_VERSION_NAME') ?: 'offline-0.1').toString().trim()
 def appVersionCode = (project.findProperty('QM_APP_VERSION_CODE') ?: '1').toString().trim().toInteger()
-// 离线自测：APK versionName 与前端 build_id（仍 v0.1.5）解耦，避免版本契约漂移
-def appVersionName = (project.findProperty('QM_APP_VERSION_NAME') ?: appVersion).toString().trim()
-def offline = (project.findProperty('QM_OFFLINE_MODE') ?: 'false').toString().trim().equalsIgnoreCase('true')
-
-// ===== Tap 登录接入：Client ID / Client Token =====
-// 【硬约束】真值**不进仓库**。优先级：环境变量 / CI Secrets > android/local.properties
-// （已被 .gitignore 忽略）> 空。仓库里只放 local.properties.example 占位模板。
-// 离线自测包不初始化 TapSDK，凭证注入逻辑原样保留、不覆盖、不读取真值。
-def localProps = new Properties()
-def localPropsFile = rootProject.file('local.properties')
-if (localPropsFile.exists()) {
-    localPropsFile.withInputStream { localProps.load(it) }
-}
-def tapClientId = (System.getenv('TAP_CLIENT_ID') ?: localProps.getProperty('TAP_CLIENT_ID')
-        ?: '').toString().trim()
-def tapClientToken = (System.getenv('TAP_CLIENT_TOKEN') ?: localProps.getProperty('TAP_CLIENT_TOKEN')
-        ?: '').toString().trim()
-
-// ===== D 档 / 6b =====
-def expectedSig = (project.findProperty('QM_EXPECTED_SIGNATURE_SHA256') ?: '').toString().trim()
-def defaultInvite = (project.findProperty('QM_DEFAULT_INVITE_CODE') ?: 'QINGMAO-2026').toString().trim()
-// 3m 云地址定版：明文开关已直接写死在 AndroidManifest.xml（usesCleartextTraffic=true）。
-
-// —— release 签名：CI 里配置 secrets 后才会生效，不配就只出 debug APK ——
-// 【离线自测分支】只用 androiddebugkey 出 debug 包，不碰 .jks / Secrets / 后台签名 MD5，
-// 产物是 app-debug.apk（包名带 .offline），绝不构建或命名为 app-release.apk。
-def ksFile = System.getenv('QM_KEYSTORE_FILE')
-def hasKeystore = ksFile && file(ksFile).exists()
 
 android {
     namespace 'com.tencent.qingmao'
@@ -48,16 +16,8 @@ android {
         targetSdk 35
         versionCode appVersionCode
         versionName appVersionName
-        buildConfigField 'String', 'QM_SERVER_URL', "\"${serverUrl}\""
-        buildConfigField 'String', 'QM_APP_VERSION', "\"${appVersion}\""
         buildConfigField 'String', 'QM_APP_VERSION_NAME', "\"${appVersionName}\""
-        buildConfigField 'boolean', 'QM_OFFLINE_MODE', "${offline}"
-        // Tap 凭证（来源见上；空值时 TapBridge.configured() 会跳过初始化，不阻断游戏）
-        buildConfigField 'String', 'TAP_CLIENT_ID', "\"${tapClientId}\""
-        buildConfigField 'String', 'TAP_CLIENT_TOKEN', "\"${tapClientToken}\""
-        // D 档 / 6b：签名指纹期望值（留空=不校验）、公开邀请码默认值
-        buildConfigField 'String', 'QM_EXPECTED_SIGNATURE_SHA256', "\"${expectedSig}\""
-        buildConfigField 'String', 'QM_DEFAULT_INVITE_CODE', "\"${defaultInvite}\""
+        buildConfigField 'boolean', 'QM_OFFLINE_MODE', 'true'
     }
 
     // AGP 8 默认不生成 BuildConfig，必须显式打开
@@ -65,28 +25,16 @@ android {
         buildConfig = true
     }
 
-    signingConfigs {
-        if (hasKeystore) {
-            release {
-                storeFile file(ksFile)
-                storePassword (System.getenv('QM_KEYSTORE_PASSWORD') ?: '')
-                keyAlias (System.getenv('QM_KEY_ALIAS') ?: 'qm')
-                keyPassword (System.getenv('QM_KEY_PASSWORD') ?: '')
-            }
-        }
-    }
-
     buildTypes {
         debug {
-            // debug 自带 Android 默认 debug.keystore 签名，产出的 APK 可直接安装
-            // 与正式包并存对比：applicationId 加 .offline 后缀（QmForegroundService
-            // 的 stopAction() 已改为按 getPackageName() 动态生成，自动跟随）
-            if (offline) applicationIdSuffix = '.offline'
+            // Android 默认 androiddebugkey 签名，可直接安装；
+            // 加 .offline 后缀，手机上与正式包并存对比。
+            applicationIdSuffix = '.offline'
         }
         release {
             minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            if (hasKeystore) signingConfig signingConfigs.release
+            // 不配置任何 signingConfig：不碰 .jks / Secrets / 后台签名 MD5。
+            // 产物只会是 debug 的 app-debug.apk，绝不叫 app-release.apk。
         }
     }
 
@@ -96,9 +44,4 @@ android {
     }
 }
 
-dependencies {
-    // 离线自测包不调用 TapTapSdk.init，但依赖与 Maven 配置原样保留：
-    // 「旁路」不等于「删代码」，回流主工程时这部分零改动。
-    implementation 'com.taptap.sdk:tap-core:4.11.3'
-    implementation 'com.taptap.sdk:tap-login:4.11.3'
-}
+// 零外部依赖：不引第三方 SDK，不读本地凭证文件，不需要任何 Maven 私服。
