@@ -18,7 +18,12 @@ jobs:
           java-version: '17'
 
       - name: 仓库自检
-        run: python3 tools/verify_gu_art.py
+        run: |
+          set -e
+          python3 -m venv "$RUNNER_TEMP/qmvenv"
+          . "$RUNNER_TEMP/qmvenv/bin/activate"
+          python -m pip install --quiet pillow
+          python tools/verify_gu_art.py
 
       - name: Android SDK 平台与构建工具
         run: |
