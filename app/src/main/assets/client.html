@@ -4,6 +4,47 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>蛊仙传</title>
+<!-- 早期诊断：必须早于 engine.js 与全部业务脚本，抢在首帧之前注册。
+     只写内存缓冲，不联网、不上报；offline-shim.js 启动后接管并合并。 -->
+<script id="qmEarlyDiag">
+(function(){
+  'use strict';
+  var E = window.__QM_EARLY = {
+    startedAt: Date.now(), errors: [], resFailures: [], rejections: [],
+    readyStates: [], handed: false
+  };
+  function rec(arr, o){
+    if (E.handed) return;                 // 交给 offline-shim 后停止重复记录
+    o.t = Date.now();
+    arr.push(o);
+    if (arr.length > 200) arr.shift();
+  }
+  window.addEventListener('error', function(ev){
+    var el = ev.target;
+    if (el && el.tagName) {              // 资源加载失败（img / script / link）
+      rec(E.resFailures, { tag: String(el.tagName), src: String(el.src || el.href || '') });
+      return;
+    }
+    rec(E.errors, {
+      msg: String(ev.message || ''), src: String(ev.filename || ''),
+      line: ev.lineno || 0, col: ev.colno || 0,
+      stack: (ev.error && ev.error.stack) ? String(ev.error.stack).slice(0, 1200) : ''
+    });
+  }, true);
+  window.addEventListener('unhandledrejection', function(ev){
+    var r = ev.reason;
+    rec(E.rejections, {
+      msg: String((r && r.message) || r || ''),
+      stack: (r && r.stack) ? String(r.stack).slice(0, 1200) : ''
+    });
+  });
+  try {
+    document.addEventListener('readystatechange', function(){
+      rec(E.readyStates, { state: document.readyState });
+    });
+  } catch (e) { }
+})();
+</script>
 <!-- 阶段1c：客户端与本地共用同一份引擎口径；版本戳防浏览器缓存旧代码 -->
 <script src="engine.js"></script>
 <!-- 离线自测旁路：排在 engine.js 之后（要用 ENGINE.viewportOf 出真实地块）、
@@ -4029,6 +4070,38 @@ body.qm-battle #btStage .bt-card.ally .bt-portrait{border-color:rgba(185,154,91,
 .gu-intro-art img{width:100%;aspect-ratio:1/1;object-fit:contain;display:block}
 .gu-intro-art .cap{color:var(--gold);font-size:10px;margin-top:4px}
 </style>
+
+<style id="qmBarCss">
+/* ===== 公测反馈面板：默认收缩成小胶囊，可展开、可拖动、位置记忆 ===== */
+#qmOfflineBar{position:fixed;right:8px;bottom:52px;z-index:2147483000;
+  width:min(330px,92vw);max-height:72vh;display:flex;flex-direction:column;
+  background:rgba(10,18,22,.94);border:1px solid #2f4a55;border-radius:9px;
+  color:#dce8ee;font:12px/1.5 system-ui,sans-serif;
+  box-shadow:0 4px 18px rgba(0,0,0,.45);overflow:hidden}
+#qmOfflineBar.qm-bar-folded{width:auto;min-width:104px;max-height:none}
+#qmOfflineBar.qm-bar-folded .qm-bar-body{display:none !important}
+.qm-bar-head{display:flex;align-items:center;gap:6px;flex:0 0 auto;
+  padding:6px 8px;background:rgba(20,34,42,.96);border-bottom:1px solid #2f4a55;
+  cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+#qmOfflineBar.qm-bar-folded .qm-bar-head{border-bottom:0}
+.qm-bar-head.qm-dragging{cursor:grabbing}
+.qm-bar-title{font-weight:700;color:#7fd6c2;font-size:11px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;flex:1 1 auto}
+.qm-bar-grip{color:#8fa6b0;font-size:13px;letter-spacing:1px;flex:0 0 auto}
+.qm-bar-foldbtn{flex:0 0 auto;padding:2px 7px;font-size:10px;cursor:pointer;
+  border:1px solid #3a4a52;background:#16232a;color:#dce8ee;border-radius:4px}
+.qm-bar-body{padding:8px 9px;overflow-y:auto;flex:1 1 auto;min-height:0}
+.qm-bar-row{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px}
+.qm-bar-row button{padding:4px 7px;font-size:11px;border:1px solid #3a4a52;
+  background:#16232a;color:#dce8ee;border-radius:5px;cursor:pointer}
+.qm-bar-note{color:#8fa6b0;font-size:10px;margin-bottom:6px}
+.qm-bar-fb{width:100%;box-sizing:border-box;margin:2px 0;padding:4px 6px;
+  font-size:11px;background:#0d171c;color:#dce8ee;border:1px solid #2f4a55;border-radius:4px}
+@media (orientation:portrait){
+  #qmOfflineBar{bottom:56px}
+  #qmOfflineBar:not(.qm-bar-folded){max-height:64vh}
+}
+</style>
 </head>
 <body>
 <!-- 阶段3g：原生化全局 Loading（启动屏 / 本地资源加载） -->
@@ -4170,6 +4243,13 @@ body.qm-battle #btStage .bt-card.ally .bt-portrait{border-color:rgba(185,154,91,
 </div>
 
 <!-- 阶段2f：图鉴详情 / 单位详情弹层（独立于通用 modal，关闭后原面板仍在） -->
+<!-- 登录区精简后残留的 3 个 id 依赖：给纯本地空实现，避免任何静默 return。
+     全部 hidden，不含联网脚本、不发起任何请求。 -->
+<div id="qmOfflineStubs" hidden aria-hidden="true">
+  <button type="button" id="btnLeave"></button>
+  <button type="button" id="u2Team"></button>
+  <button type="button" id="u2Teleport"></button>
+</div>
 <div id="cxDetail" class="ov-mask" hidden>
   <div class="ov-box" role="dialog" aria-modal="true" aria-label="图鉴详情">
     <div class="ov-head"><b id="cxDTitle">图 鉴 详 情</b><button class="mini" id="cxDClose" type="button">关 闭</button></div>
@@ -4249,6 +4329,7 @@ $('#connect').onclick=()=>{ window.QM_OFFLINE.start(); };
 
 /* 本地帧渲染入口：原消息回调的 UI 部分，已去掉全部网络帧分支（版本比对 / 握手 / 心跳 / 登录预握手）。本地桩只发 toast / notice / snapshot。 */
 window.QM_RENDER_FRAME=function(m){
+  if(window.QM_DIAG&&window.QM_DIAG.frame)try{window.QM_DIAG.frame(m);}catch(e){}
   if(!m||typeof m!=='object')return;
   if(m.type==='error') return toast(m.msg,true);
   if(m.type==='toast') return toast(m.msg,m.warn,m.ms||1800);
@@ -5768,10 +5849,16 @@ function showGuIntro(name){
 function renderRefineBar(){
   if(typeof document==='undefined'||typeof document.getElementById!=='function')return;
   var el=document.getElementById('refineBar'), g=window.me&&me.guRefine;
-  if(!g){if(el&&el.parentNode)el.parentNode.removeChild(el);return;}
-  if(!el){el=document.createElement('div');el.id='refineBar';document.body.appendChild(el);}
-  var from=g.fromDays||0, until=g.untilDays||(from+1), total=Math.max(0.001,until-from);
+  /* 修复：离线快照曾把 guRefine 初始化成 {}（truthy 空对象），
+     导致首帧就创建一个名字 undefined / 进度 100% 却永不消失的浮层，
+     z-index 13200 盖住整个界面。这里改为严格校验：
+     必须有 name 且 untilDays>fromDays 且当前时间未到，才显示。 */
+  var from=g&&+g.fromDays||0, until=g&&+g.untilDays||0;
   var now=(window.world&&world.days)||0;
+  var running=!!(g&&typeof g==='object'&&g.name&&until>from&&now<until);
+  if(!running){if(el&&el.parentNode)el.parentNode.removeChild(el);return;}
+  if(!el){el=document.createElement('div');el.id='refineBar';document.body.appendChild(el);}
+  var total=Math.max(0.001,until-from);
   var pct=Math.max(0,Math.min(100,(now-from)/total*100));
   el.innerHTML='<div class="rb-t">炼 化 中 · '+g.name+'</div>'+
     '<div class="rb-track"><i style="width:'+pct.toFixed(1)+'%"></i></div>'+

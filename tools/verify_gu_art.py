@@ -74,6 +74,37 @@ for label, needle in [
 ]:
     ck(label, needle in j)
 
+print("=== 2b) offline-0.3 修复项（地图 / 界面 / 诊断 / 面板） ===")
+shim = (ROOT / "app/src/main/assets/offline-shim.js").read_text(encoding="utf-8")
+head_scripts = re.findall(r"<script[^>]*>", h.split("</head>")[0])
+ck("qmEarlyDiag 是 head 第一个 script",
+   bool(head_scripts) and "qmEarlyDiag" in head_scripts[0])
+ck("早期监听早于 engine.js",
+   h.find('id="qmEarlyDiag"') >= 0 and
+   h.find('id="qmEarlyDiag"') < h.find('src="engine.js"'))
+ck("QM_DIAG / 帧计数 / 诊断快照存在",
+   all(k in shim for k in ("QM_DIAG", "renderFrameCount", "resourceFailures", "QM_BAR_STATE")))
+ck("Bug 报告 meta 带诊断字段",
+   all(k in shim for k in ("renderFrameCount: D.renderFrameCount", "readyState: document.readyState",
+                           "diagnostics: diag")))
+ck("出生点改到地形丰富的青茅山 (80,120)", "var r = 80, c = 120" in shim)
+ck("guRefine 初始化为 null（不再误弹假炼化浮层）",
+   "guRefine: null" in shim and "guRefine: {}" not in shim)
+ck("move_path 真正改本地快照", "function moveLocal(r, c)" in shim and
+   "o.type === 'move_path'" in shim and "E.viewportOf(r, c)" in shim)
+ck("炼化浮层有严格 running 校验", "var running=!!" in h)
+ck("已删 id 有本地 stub 容器", all(('id="%s"' % k) in h for k in
+   ("btnLeave", "u2Team", "u2Teleport")) and 'id="qmOfflineStubs"' in h)
+ck("反馈面板默认收缩 / 可拖动 / 位置记忆",
+   all(k in shim for k in ("qm-bar-folded", "qm-bar-head", "pointerdown", "bar_pos", "applyFold")))
+ck("工具条 CSS 已注入", '<style id="qmBarCss">' in h)
+ck("版本 offline-0.3 / 20",
+   "QM_APP_VERSION_NAME=offline-0.3" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
+   "QM_APP_VERSION_CODE=20" in (ROOT / "gradle.properties").read_text(encoding="utf-8"))
+wf_file = ROOT / ".github/workflows/offline-apk.yml"
+ck("CI 仍执行仓库自检（零联网终验未改）",
+   wf_file.exists() and "tools/verify_gu_art.py" in wf_file.read_text(encoding="utf-8"))
+
 print("=== 3) 零联网 / 零权限 / 零依赖 ===")
 pat = re.compile(
     r"WebSocket|ws://|wss://|fetch\(|XMLHttpRequest|HttpURLConnection|java\.net\.|"

@@ -1,0 +1,269 @@
+{
+  "meta": {
+    "edition": "offline-beta",
+    "version": "offline-0.3",
+    "exported_at": 1796396323242,
+    "device": {
+      "brand": "vivo",
+      "model": "V2425A",
+      "android": "17",
+      "sdk": 37,
+      "abi": "arm64-v8a",
+      "app": "offline-0.3"
+    },
+    "bug_count": 1,
+    "log_count": 1,
+    "renderFrameCount": 2,
+    "lastFrameTs": 1796396322733,
+    "lastFrameType": "snapshot",
+    "readyState": "complete",
+    "diagnostics": {
+      "renderFrameCount": 2,
+      "lastFrameTs": 1796396322733,
+      "lastFrameType": "snapshot",
+      "readyState": "complete",
+      "earlyStartedAt": 1796396320332,
+      "earlyErrors": [],
+      "earlyRejections": [],
+      "earlyReadyStates": [],
+      "containers": [
+        {
+          "id": "login",
+          "exists": true,
+          "display": "none",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 12,
+          "hidden": false
+        },
+        {
+          "id": "world",
+          "exists": true,
+          "display": "block",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 2,
+          "hidden": false
+        },
+        {
+          "id": "kai",
+          "exists": true,
+          "display": "none",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 7,
+          "hidden": false
+        },
+        {
+          "id": "mapGrid",
+          "exists": true,
+          "display": "grid",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 169,
+          "hidden": false
+        },
+        {
+          "id": "panel",
+          "exists": true,
+          "display": "block",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 20,
+          "hidden": false
+        },
+        {
+          "id": "tilebar",
+          "exists": true,
+          "display": "grid",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 3,
+          "hidden": false
+        },
+        {
+          "id": "miniWrap",
+          "exists": true,
+          "display": "block",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 3,
+          "hidden": false
+        },
+        {
+          "id": "qmOfflineBar",
+          "exists": true,
+          "display": "flex",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 2,
+          "hidden": false
+        },
+        {
+          "id": "refineBar",
+          "exists": false,
+          "display": "missing",
+          "w": 0,
+          "h": 0
+        },
+        {
+          "id": "cxDetail",
+          "exists": true,
+          "display": "none",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 1,
+          "hidden": true
+        },
+        {
+          "id": "modal",
+          "exists": true,
+          "display": "none",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 1,
+          "hidden": false
+        },
+        {
+          "id": "log",
+          "exists": true,
+          "display": "block",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "mapTitle",
+          "exists": true,
+          "display": "block",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "tbName",
+          "exists": true,
+          "display": "block",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "tbDesc",
+          "exists": true,
+          "display": "block",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "status",
+          "exists": true,
+          "display": "block",
+          "w": 200,
+          "h": 100,
+          "x": 8,
+          "y": 40,
+          "children": 0,
+          "hidden": false
+        }
+      ],
+      "canvases": [
+        {
+          "id": "miniMap",
+          "exists": true,
+          "width": 176,
+          "height": 128,
+          "clientWidth": 0,
+          "clientHeight": 0,
+          "display": "block"
+        },
+        {
+          "id": "bmCanvas",
+          "exists": true,
+          "width": 300,
+          "height": 150,
+          "clientWidth": 0,
+          "clientHeight": 0,
+          "display": ""
+        }
+      ],
+      "resourceFailures": [],
+      "toolbar": {
+        "folded": true,
+        "left": null,
+        "top": null,
+        "dragging": false
+      }
+    },
+    "note": "【沙盒模拟样例 · 非真机】字段结构与 offline-0.3 导出的报告一致；宽高在无布局引擎的环境里不代表真机值。真机报告请按部署说明第六节导出。",
+    "sandbox_sample": true
+  },
+  "bugs": [
+    {
+      "kind": "error",
+      "msg": "（沙盒演示：模拟一条错误）",
+      "src": "client.html",
+      "line": 1,
+      "col": 0,
+      "stack": "",
+      "t": 1796396322879
+    }
+  ],
+  "recent_log": [
+    {
+      "type": "move_path",
+      "r": 74,
+      "c": 114,
+      "t": 1796396322733
+    }
+  ],
+  "feedback": [],
+  "tuning": {
+    "hitFlashMs": 120,
+    "cameraShakeMs": 180,
+    "moveAnimMs": 220,
+    "attackWindupMs": 260,
+    "comboWindowMs": 420,
+    "dropCurve": [
+      1,
+      0.72,
+      0.5,
+      0.34
+    ],
+    "artBase": "art/",
+    "logLimit": 200
+  }
+}

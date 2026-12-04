@@ -37,10 +37,20 @@ git push -u origin HEAD:refs/heads/main
 | 项 | 值 |
 |---|---|
 | applicationId | `com.tencent.qingmao.offline`（debug / release 一致） |
-| versionName / versionCode | `offline-0.2` / `19` |
+| versionName / versionCode | `offline-0.3` / `20` |
 | App 名 | `蛊仙传 · 单机公测` |
 | 默认签名 | Android 默认 `androiddebugkey`；配仓库 Secrets 后可出正式签名 release |
 | 默认产物 | `app-debug.apk`（CI artifact 同款） |
+
+## 0.3 修复（本轮）
+
+- **界面乱 / 什么都操作不了**：根因是 `guRefine:{}` 空对象误触发 `z-index:13200` 的假炼化浮层，已根除；
+- **地图很空**：出生点从全草地的 `(30,30)` 改到青茅山寨 `(80,120)`（7 种地形），并补已探索位图 / 标记 / 委托；
+- **点格子不移动**：`move_path` 现在真正改本地快照并重发帧；
+- **反馈面板**：默认收缩成小胶囊，可展开、可随意拖动、位置记忆，不再压住小地图；
+- **诊断**：早期错误监听提到 head 最前，Bug 报告新增帧计数 / readyState / 容器宽高 / canvas 尺寸 / 资源失败清单。
+
+详见 `排查结论与修复说明.md`。
 
 ## 立绘与图鉴
 
@@ -58,6 +68,7 @@ git push -u origin HEAD:refs/heads/main
 
 | 文件 | 内容 |
 |---|---|
+| `排查结论与修复说明.md` | **本轮新增**：地图空白 / 界面乱 / 工具条过大的逐条排查结论与改动清单 |
 | `部署说明.md` | **主文档**：推送 danjiw → CI 打包 → 安装 → 验收 → 公测收 bug → 零联网自检 → 红线状态 |
 | `改动清单.md` | 逐文件删除 / 重写 / 保留 / 新增清单，本轮公测改造，回流边界 |
 | `立绘来源与处理说明.md` | 源仓库核对、选取/排除清单、转码方法、加载链路 |

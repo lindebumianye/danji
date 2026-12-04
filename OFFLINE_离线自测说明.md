@@ -37,7 +37,7 @@
 | 项 | 值 |
 |---|---|
 | applicationId | `com.tencent.qingmao.offline`（debug / release 一致） |
-| versionName / versionCode | `offline-0.2` / `19` |
+| versionName / versionCode | `offline-0.3` / `20` |
 | 签名 | 默认 `androiddebugkey`；配 CI Secrets 后可出正式签名包 |
 | 默认产物 | `app/build/outputs/apk/debug/app-debug.apk`；配 CI 签名 Secrets 后可出 `app-release.apk` |
 | App 名 | `蛊仙传 · 单机公测` |
