@@ -9,7 +9,7 @@
   ① gu_index.js 的 152 条索引与 art/ 下 WebP 一一对应且可解码；
   ② client.html / MainActivity.java 的加载链路关键标记齐全；
   ③ 代码 / 资源 / 配置里零联网关键词、Manifest 零权限、Gradle 零依赖；
-  ④ 交付物卫生：无 zip、无 .github、无 manifest.json。
+  ④ 交付物卫生：无 zip / 无 keystore / 无版本契约文件；CI 仅允许一份离线打包 workflow。
 """
 import json
 import os
@@ -81,7 +81,7 @@ pat = re.compile(
     r"usesCleartextTraffic|8787|8\.138\.|uses-permission|com\.taptap|"
     r"QmForegroundService|PrivacyGate|TapBridge|HOTFIX_PUB|SHA256withRSA|"
     r"checkHotfix|getServerUrl|getInviteCode")
-scan = ["app/src", "build.gradle", "settings.gradle", "gradle.properties", "tools"]
+scan = ["app/src", "build.gradle", "settings.gradle", "gradle.properties", "tools", ".github"]
 hits = []
 for r in scan:
     p = ROOT / r
@@ -103,11 +103,23 @@ ck("代码/资源/配置零联网关键词", not hits, hits[:3])
 ck("Manifest 零权限", "uses-permission" not in MANIFEST.read_text(encoding="utf-8"))
 ck("build.gradle 零依赖", "implementation" not in BUILD_GRADLE.read_text(encoding="utf-8"))
 
-print("=== 4) 交付物卫生 ===")
+print("=== 4) 交付物卫生与 CI 边界 ===")
 zips = [str(p.relative_to(ROOT)) for p in ROOT.rglob("*.zip") if ".git" not in p.parts]
-ck("无 zip", not zips, zips[:3])
-ck("无 .github", not (ROOT / ".github").exists())
+ck("无 zip / 不放热更包", not zips, zips[:3])
 ck("无 manifest.json", not any(p.name == "manifest.json" for p in ROOT.rglob("*") if p.is_file()))
+ck("仓库内无 .jks / keystore", not [str(p.relative_to(ROOT)) for p in ROOT.rglob("*")
+                                    if p.is_file() and p.suffix.lower() in (".jks", ".keystore")])
+wf_dir = ROOT / ".github/workflows"
+wfs = sorted(p.name for p in wf_dir.glob("*.yml")) if wf_dir.exists() else []
+ck("仅允许一份离线打包 workflow", wfs == ["offline-apk.yml"], wfs)
+if wfs == ["offline-apk.yml"]:
+    wf = (wf_dir / "offline-apk.yml").read_text(encoding="utf-8")
+    bad_ci = [k for k in ("curl ", "wget ", "softprops/action-gh-release",
+                          "actions/create-release", "gradle publish", "npm publish",
+                          "hotfix.zip", "manifest.json") if k in wf]
+    ck("CI 不发布 Release / 不上传第三方 / 不拉热更", not bad_ci, bad_ci)
+    ck("CI 默认只出 debug + 可选签名 release",
+       "assembleDebug" in wf and "assembleRelease" in wf and "upload-artifact" in wf)
 
 print("\n结果：", "全部通过 ✅" if not fails else ("%d 项失败 ❌" % len(fails)))
 for f in fails:

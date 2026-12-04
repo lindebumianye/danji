@@ -2,16 +2,25 @@ plugins {
     id 'com.android.application'
 }
 
-// 纯离线单机自测包：没有任何服务器地址、凭证、签名指纹、邀请码的注入。
-def appVersionName = (project.findProperty('QM_APP_VERSION_NAME') ?: 'offline-0.1').toString().trim()
-def appVersionCode = (project.findProperty('QM_APP_VERSION_CODE') ?: '1').toString().trim().toInteger()
+// 纯离线单机公测包：没有任何服务器地址、凭证、签名指纹、邀请码的注入。
+// 签名只在 GitHub Actions 通过环境变量注入 Secrets 时生效；
+// 本机 AS 构建不读任何 keystore 文件，也不覆盖既有 .jks / 后台签名 MD5。
+def appVersionName = (project.findProperty('QM_APP_VERSION_NAME') ?: 'offline-0.2').toString().trim()
+def appVersionCode = (project.findProperty('QM_APP_VERSION_CODE') ?: '19').toString().trim().toInteger()
+
+def ciStoreFile = System.getenv('QM_SIGNING_STORE_FILE')
+def ciStorePassword = System.getenv('QM_SIGNING_STORE_PASSWORD')
+def ciKeyAlias = System.getenv('QM_SIGNING_KEY_ALIAS')
+def ciKeyPassword = System.getenv('QM_SIGNING_KEY_PASSWORD')
+def hasCiSigning = ciStoreFile && ciStorePassword && ciKeyAlias && ciKeyPassword && new File(ciStoreFile).isFile()
 
 android {
     namespace 'com.tencent.qingmao'
     compileSdk 35
 
     defaultConfig {
-        applicationId 'com.tencent.qingmao'
+        // 固定包名：debug / release 一致，便于公测升级安装；与联机正式包不同包名可并存
+        applicationId 'com.tencent.qingmao.offline'
         minSdk 24
         targetSdk 35
         versionCode appVersionCode
@@ -25,16 +34,26 @@ android {
         buildConfig = true
     }
 
+    signingConfigs {
+        // 条件创建：无需签名时本机 / CI 都不会去读 keystore
+        if (hasCiSigning) {
+            release {
+                storeFile file(ciStoreFile)
+                storePassword ciStorePassword
+                keyAlias ciKeyAlias
+                keyPassword ciKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
-            // Android 默认 androiddebugkey 签名，可直接安装；
-            // 加 .offline 后缀，手机上与正式包并存对比。
-            applicationIdSuffix = '.offline'
+            // Android 默认 androiddebugkey 签名，可直接安装，包名与 release 一致
         }
         release {
             minifyEnabled false
-            // 不配置任何 signingConfig：不碰 .jks / Secrets / 后台签名 MD5。
-            // 产物只会是 debug 的 app-debug.apk，绝不叫 app-release.apk。
+            // 仅 CI 注入 Secrets 时产出已签名 release APK；否则 assembleRelease 不产出安装包
+            if (hasCiSigning) signingConfig signingConfigs.release
         }
     }
 
@@ -45,3 +64,4 @@ android {
 }
 
 // 零外部依赖：不引第三方 SDK，不读本地凭证文件，不需要任何 Maven 私服。
+// CI 签名用的是仓库 Secrets 解码到 runner 临时目录的 keystore，不落在仓库内。

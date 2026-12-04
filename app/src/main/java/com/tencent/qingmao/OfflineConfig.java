@@ -1,7 +1,7 @@
 package com.tencent.qingmao;
 
 /**
- * 蛊仙传 · 纯离线单机自测包常量（仅 offline/selftest 分支持有）。
+ * 蛊仙传 · 纯离线单机公测包常量（仅 offline/selftest 分支持有）。
  *
  * 【方案变更后】包内所有联网代码已删除，不再有 OFFLINE_MODE 的 if/else 双分支：
  *   · AndroidManifest 不申请任何权限；

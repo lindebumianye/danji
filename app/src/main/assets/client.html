@@ -2888,7 +2888,7 @@ button:active:not(:disabled),.btn:active,.mini:active:not(:disabled),
     line-height:28px !important;margin:0 !important;font-size:11px !important;
     letter-spacing:2px !important;z-index:131 !important;pointer-events:none;
     text-shadow:0 1px 6px #000}
-  h1::after{content:' · 离线自测';font-size:8px;letter-spacing:0;color:#86837c}
+  h1::after{content:' · 单机公测';font-size:8px;letter-spacing:0;color:#86837c}
   #status{display:none !important}
   #world>.card:first-child,#vWorld>.card:first-child{
     position:fixed !important;top:0 !important;left:0 !important;right:0 !important;
@@ -2992,7 +2992,7 @@ button:active:not(:disabled),.btn:active,.mini:active:not(:disabled),
     line-height:28px !important;margin:0 !important;font-size:11px !important;
     letter-spacing:2px !important;z-index:131 !important;pointer-events:none;
     text-shadow:0 1px 6px #000}
-  h1::after{content:' · 离线自测';font-size:8px;letter-spacing:0;color:#86837c}
+  h1::after{content:' · 单机公测';font-size:8px;letter-spacing:0;color:#86837c}
   #status{display:none !important}
   #world>.card:first-child,#vWorld>.card:first-child{
     position:fixed !important;top:0 !important;left:0 !important;right:0 !important;
@@ -4042,13 +4042,13 @@ body.qm-battle #btStage .bt-card.ally .bt-portrait{border-color:rgba(185,154,91,
 </div>
 
 <h1>蛊 仙 传</h1>
-<div class="sub" id="status">离线自测 · 本地快照 · 无服务器</div>
+<div class="sub" id="status">单机公测 · 本地快照 · 无服务器</div>
 
 <!-- 纯本地入口：无账号、无地址、无邀请码、无第三方登录表单。
      保留少量隐藏 id 供既有登录表单 / 存档记忆脚本优雅降级，全部只在本机使用。 -->
 <div id="login" class="card">
-  <h2>蛊 仙 传 · 离 线 自 测</h2>
-  <div class="kv" style="margin-bottom:9px">备案等待期内部使用：不联网、不注册、不拉热更。点下方按钮进入本地快照现场，随便改战斗手感、数值节奏、镜头 / 点击反馈、地块与 UI 视觉。</div>
+  <h2>蛊 仙 传 · 单 机 公 测</h2>
+  <div class="kv" style="margin-bottom:9px">备案等待期内部使用：不联网、不注册、不拉热更。点下方按钮进入本地快照现场；公测期间欢迎用工具条导出 Bug 报告、数值节奏、镜头 / 点击反馈、地块与 UI 视觉。</div>
   <input id="url" type="hidden" value="">
   <input id="aid" type="hidden" value="offline">
   <input id="code" type="hidden" value="OFFLINE">
@@ -4057,7 +4057,7 @@ body.qm-battle #btStage .bt-card.ally .bt-portrait{border-color:rgba(185,154,91,
   <input id="nick" style="width:100%" placeholder="昵称（本地自测用）" value="自测蛊师" maxlength="16">
   <select id="gender" style="display:none"><option>男</option><option>女</option></select>
   <select id="birth" style="display:none"><option>古月寨</option><option>白家寨</option><option>熊家寨</option></select>
-  <button class="btn" id="connect" style="margin-top:11px">进入离线自测</button>
+  <button class="btn" id="connect" style="margin-top:11px">进入单机版</button>
 </div>
   <button class="btn" id="connect" style="margin-top:11px">注 册 / 登 录</button>
 
@@ -4287,7 +4287,7 @@ function render(){
   $('#world').style.display=w?'block':'none';
   $('#tilebar').style.display=w?'grid':'none';
   const mw=$('#miniWrap'); if(mw) mw.style.display=w?'block':'none';   // 阶段2c：开窍阶段不显示小地图
-  $('#status').textContent='离线自测 · '+me.nick+' · 本地快照 · 自测 '+world.onlineCount;
+  $('#status').textContent='单机公测 · '+me.nick+' · 本地快照 · 本机 '+world.onlineCount;
   if(!w) return renderKai();
   $('#clock').textContent=world.date;
   $('#moonTag').textContent='月相 '+world.moon;

@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 与正式包并存时一眼可辨（仅离线自测分支） -->
-    <string name="app_name">蛊仙传 · 离线自测</string>
-    <string name="offline_hint">备案等待期内部自测 · 不联网 · 不对外分发</string>
+    <!-- 纯离线单机公测包（与正式联机包不同包名，可并存） -->
+    <string name="app_name">蛊仙传 · 单机公测</string>
+    <string name="offline_hint">纯离线单机公测版 · 不联网 · 数据仅存本机</string>
+
+    <!-- 纯本地隐私门控：无外链、无 SDK、无设备标识采集。
+         平台后台若要求可访问的政策链接，由项目方在提审资料中另行填写，此处不编造 URL。 -->
+    <string name="privacy_title">蛊仙传 · 单机公测版 · 隐私说明</string>
+    <string name="privacy_body">本应用为纯离线单机游戏：\n\n· 不申请任何系统权限，不具备联网能力；\n· 无账号、无登录、无内购、无广告、无第三方 SDK、无热更新、无数据上报；\n· 游戏进度、设置与操作记录仅保存在本机，由你自行导出；\n· 为便于排查问题，应用仅在本机记录最近的运行错误与操作日志；只有你主动点击「导出 Bug 报告」才会生成文件，不会自动发送。\n\n点击「同意并进入」表示你已阅读上述说明；点击「不同意并退出」将关闭应用，不会创建任何本地数据。</string>
+    <string name="privacy_agree">同意并进入</string>
+    <string name="privacy_deny">不同意并退出</string>
+    <string name="privacy_ok">我知道了</string>
 </resources>

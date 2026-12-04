@@ -1,19 +1,16 @@
 /* =========================================================================
- * offline-shim.js —— 蛊仙传 · 纯离线单机自测驱动层（仅 offline/selftest 分支）
+ * offline-shim.js —— 蛊仙传 · 纯离线单机公测驱动层（offline/selftest 分支）
  *
- * 【与上一版「旁路」方案的区别】
- *   上一版用本地连接替身拦出网；本版把长连接 / 热更 / 第三方登录 /
- *   埋点 / 重连脚本已**整体删除**，所以这里
- *   不再创建任何连接替身，只做三件纯本地的事：
- *     ① 提供 QM_OFFLINE.intent()：client.html 里的 send() 已改指向它，
- *        所有业务意图只记日志、刷本地快照，不出进程；
- *     ② 提供 QM_OFFLINE.start()：点「进入离线自测」直接送一帧本地快照进
- *        window.QM_RENDER_FRAME()，沿用既有 render() / 地图 / 面板 UI；
- *     ③ 存档（原生 SharedPreferences 或 localStorage）、导出 / 导入、
- *        每轮三条反馈、调参表、立绘加载规范。
+ * 长连接 / 热更 / 第三方登录 / 埋点 / 重连脚本已整体删除，不创建任何连接替身。
+ * 本层只做纯本地的事：
+ *   ① QM_OFFLINE.intent()：client.html 的 send() 指向它，意图只记日志、刷本地快照；
+ *   ② QM_OFFLINE.start()：送本地快照进 window.QM_RENDER_FRAME()，沿用既有 UI；
+ *   ③ 存档 / 导出导入 / 三条反馈 / 调参表 / 152 张立绘索引；
+ *   ④ 公测向：本机 Bug 缓冲（window.onerror、资源失败、未处理 Promise）+
+ *      「导出 Bug 报告」——**只有用户主动点击才生成文件，绝不自动发送**。
  *
- *   ⚠ 本地快照是「自测桩」，不是服务端裁决复刻：战斗结果 / 掉落 / 境界推进
- *     不按线上规则运算。数值结论必须联机包复验，回流时只回结论不搬代码。
+ *   ⚠ 本地快照是「自测桩」，不是线上裁决复刻：战斗结果 / 掉落 / 境界推进
+ *     不按线上规则运算。数值结论须在正式工程复验，回流时只回结论不搬代码。
  * ========================================================================= */
 (function () {
   'use strict';
@@ -101,7 +98,7 @@
         feedback: fb,
         log: S.log.slice(-100),
         tuning: T,
-        meta: { edition: 'offline-selftest-local', exported_at: Date.now(),
+        meta: { edition: 'offline-beta', exported_at: Date.now(),
                 note: '本机导出；不含账号凭证 / 地址 / 签名信息' }
       }, null, 2);
     }
@@ -223,9 +220,42 @@
     try { console.log('[offline] ' + msg); } catch (x) { }
   }
 
+  /* ---------- 本机 Bug 采集（仅本地缓冲，绝不自动上报） ----------
+     公测期间靠它收集崩溃线索：错误 / 资源失败 / 未处理 Promise 只写进本机
+     SharedPreferences（或 localStorage），测试者主动导出 JSON 后手动回传。 */
+  var BUG_LIMIT = 200;
+  var BUGS = window.QM_OFFLINE_BUGS = [];
+  try {
+    var savedBugs = JSON.parse(store.get('buglog_v1') || '[]');
+    if (Array.isArray(savedBugs)) BUGS.push.apply(BUGS, savedBugs.slice(-BUG_LIMIT));
+  } catch (e) { }
+  function pushBug(b) {
+    try {
+      b.t = Date.now();
+      BUGS.push(b);
+      if (BUGS.length > BUG_LIMIT) BUGS.shift();
+      store.set('buglog_v1', JSON.stringify(BUGS));
+    } catch (e) { }
+  }
+  window.addEventListener('error', function (ev) {
+    var t = ev.target;
+    if (t && t.tagName && (t.tagName === 'IMG' || t.tagName === 'SCRIPT')) {
+      pushBug({ kind: 'resource', tag: t.tagName, src: String(t.src || '') });
+      return;
+    }
+    pushBug({ kind: 'error', msg: String(ev.message || ''), src: String(ev.filename || ''),
+              line: ev.lineno || 0, col: ev.colno || 0,
+              stack: ev.error && ev.error.stack ? String(ev.error.stack).slice(0, 1200) : '' });
+  }, true);
+  window.addEventListener('unhandledrejection', function (ev) {
+    var r = ev.reason;
+    pushBug({ kind: 'rejection', msg: String((r && r.message) || r || ''),
+              stack: r && r.stack ? String(r.stack).slice(0, 1200) : '' });
+  });
+
   /* ---------- 纯本地意图分发（全局唯一 send 落点，无任何连接对象） ---------- */
   var api = window.QM_OFFLINE = {
-    version: 'offline-0.1',
+    version: 'offline-0.2',
     start: function () {
       try {
         var n = document.getElementById('nick');
@@ -235,7 +265,7 @@
       saveState();
       try {
         var st = document.getElementById('status');
-        if (st) st.textContent = '离线自测 · 本地快照 · 无服务器';
+        if (st) st.textContent = '单机公测 · 本地快照 · 无服务器';
       } catch (e) { }
     },
     intent: function (o) {
@@ -258,7 +288,28 @@
       renderFrame(0);
       toastLocal('本地现场已重置');
     },
-    dump: function () { return store.dump(); }
+    dump: function () { return store.dump(); },
+    /** 公测 Bug 报告：纯本机数据，导出后由测试者手动回传，不含任何设备标识符。 */
+    bugReport: function () {
+      var dev = {};
+      try { dev = JSON.parse(call('getDeviceInfo', '{}') || '{}') || {}; } catch (e) { }
+      var fb = [];
+      try { fb = JSON.parse(store.get('feedback') || '[]') || []; } catch (e) { }
+      return JSON.stringify({
+        meta: { edition: 'offline-beta', version: api.version, exported_at: Date.now(),
+                device: dev, bug_count: BUGS.length, log_count: S.log.length,
+                note: '本机导出；不含设备标识符，需由测试者手动回传给项目方' },
+        bugs: BUGS.slice(),
+        recent_log: S.log.slice(-60),
+        feedback: fb.slice(-20),
+        tuning: JSON.parse(JSON.stringify(T))
+      }, null, 2);
+    },
+    clearBugs: function () {
+      BUGS.length = 0;
+      store.set('buglog_v1', '[]');
+      toastLocal('本机错误日志已清空');
+    }
   };
 
   /* ---------- 立绘 / 资源加载规范：路径为相对 art/，回流正式工程可直接复用 ---------- */
@@ -313,7 +364,7 @@
       'font:12px/1.55 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.45)');
     bar.id = 'qmOfflineBar';
     bar.appendChild(el('div', 'font-weight:700;color:#7fd6c2;margin-bottom:6px',
-      '蛊仙传 · 离线自测 offline-0.1（零权限 / 零网络）'));
+      '蛊仙传 · 单机公测 offline-0.2（零权限 / 零网络）'));
 
     var row = el('div', 'display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px');
     row.appendChild(btn('导出存档', function () {
@@ -351,6 +402,27 @@
           : '立绘加载异常 · 成功 ' + r.ok + '/' + r.total + '，请检查 art/ 目录');
       });
     }));
+    row.appendChild(btn('导出 Bug 报告', function () {
+      var json = api.bugReport();
+      if (NAT && NAT.exportBugReport) {
+        call1('exportBugReport', json);
+        toastLocal('Bug 报告已交给系统文件选择器（本机 ' + BUGS.length + ' 条）');
+        return;
+      }
+      try {
+        var blob = new Blob([json], { type: 'application/json' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'danji-bugreport-' + Date.now() + '.json';
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+      } catch (e) { toastLocal('导出 Bug 报告失败：' + e); }
+    }));
+    row.appendChild(btn('隐私说明', function () {
+      if (NAT && NAT.showPrivacy) { callVoid('showPrivacy'); return; }
+      window.alert('纯离线单机：不申请任何权限、不联网、不采集；进度与错误日志仅存本机，只有你主动导出才生成文件。');
+    }));
+    row.appendChild(btn('清空错误日志', function () { api.clearBugs(); }));
     row.appendChild(btn('调数值', function () {
       var k = window.prompt('调参键（hitFlashMs / cameraShakeMs / moveAnimMs / attackWindupMs / comboWindowMs / dropCurve）');
       if (!k || !(k in T)) return;
@@ -391,9 +463,9 @@
   function bootUI() {
     try {
       var st = document.getElementById('status');
-      if (st) st.textContent = '离线自测 · 本地快照 · 无服务器';
+      if (st) st.textContent = '单机公测 · 本地快照 · 无服务器';
       var connect = document.getElementById('connect');
-      if (connect) connect.textContent = '进入离线自测';
+      if (connect) connect.textContent = '进入单机版';
       var nick = document.getElementById('nick');
       if (nick && !nick.value) nick.value = '自测蛊师';
       buildToolbar();

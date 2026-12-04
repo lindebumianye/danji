@@ -20,9 +20,10 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -31,23 +32,20 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 蛊仙传 · 纯离线单机自测壳（备案等待期内部使用，不对外分发）。
+ * 蛊仙传 · 纯离线单机公测壳（备案期间用于公测与收集 bug）。
  *
- * 【与上一版「旁路」方案的区别】
- *   上一版是「保留联机代码 + if (OFFLINE_MODE) 跳过」；本版是把联网代码**删除**：
- *     ✗ 热更底座（manifest / RSA / zip / 双目录原子切换 / 启动自检回滚）
- *     ✗ 长连接客户端与本地资源代理（含地址 / 邀请码下发）
- *     ✗ 第三方登录初始化、登录桥与合规门控
- *     ✗ 前台保活服务、通知权限、签名指纹 / assets 完整性校验
- *     ✗ 一切系统网络权限
- *   现在只剩：WebView + file:///android_asset/ + 本地存档桥 + VSYNC 观测。
+ * 包内零联网：无热更底座、无长连接、无第三方登录、无埋点上报、无前台保活、
+ * 无完整性校验、无任何系统权限；WebView 只从 file:///android_asset/ 取资源。
+ * send() 指向 offline-shim.js 的 QM_OFFLINE.intent()，全链路不出进程。
  *
- * 页面渲染链路仍在 assets/client.html 里：业务脚本照旧调用 send()，
- * 但 send() 已改指向 offline-shim.js 的 QM_OFFLINE.intent()，全链路不出进程。
+ * 本轮新增（公测向）：
+ *   · 启动前纯本地隐私门控（PrivacyLocal）：同意前不加载页面 / 不建 JS 桥 / 不写业务数据；
+ *   · 本机 Bug 报告：window.onerror 等由 JS 侧缓冲，用户主动点「导出 Bug 报告」才生成文件；
+ *   · 设备信息桥只回机型 / Android 版本 / ABI / 版本号，不采集任何标识符。
  */
 public class MainActivity extends Activity {
 
-    /** 允许从 assets 提供的资源后缀；art/ 为立绘规范目录（与正式版 / 热更共用相对路径）。 */
+    /** 允许从 assets 提供的资源后缀；art/ 为立绘目录（可含多级子目录）。 */
     private static final Set<String> ALLOW_EXT = new HashSet<>(Arrays.asList(
             ".html", ".js", ".json", ".css", ".png", ".jpg", ".jpeg",
             ".gif", ".ico", ".woff2", ".webp", ".md"));
@@ -56,13 +54,15 @@ public class MainActivity extends Activity {
     private Choreographer choreographer;
     private Choreographer.FrameCallback frameCb;
     private long frameCount = 0, slowFrames = 0, lastFrameNs = 0, windowStartNs = 0;
+    private boolean booted = false;
 
-    /** 系统文件选择器（SAF）导出 / 导入存档，零存储权限 */
+    /** 系统文件选择器（SAF）导出 / 导入，零存储权限 */
     private static final int REQ_EXPORT_SAVE = 7701;
     private static final int REQ_IMPORT_SAVE = 7702;
+    private static final int REQ_EXPORT_BUG = 7703;
     private String pendingExportJson = null;
+    private String pendingExportName = null;
 
-    @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -72,9 +72,23 @@ public class MainActivity extends Activity {
         hideSystemUI();
         web.setOnSystemUiVisibilityChangeListener(v -> { if (v == 0) hideSystemUI(); });
 
+        // 同意前：不 setJavaScriptEnabled、不 addJavascriptInterface、不 loadUrl、不写业务数据
+        if (PrivacyLocal.isAgreed(this)) {
+            startOfflineApp();
+        } else {
+            PrivacyLocal.showGate(this, this::startOfflineApp, this::finish);
+        }
+    }
+
+    /** 隐私同意后才真正初始化页面与本地桥。 */
+    @SuppressLint("SetJavaScriptEnabled")
+    private void startOfflineApp() {
+        if (booted || web == null) return;
+        booted = true;
+
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);          // localStorage：登录记忆 / UI 折叠态
+        s.setDomStorageEnabled(true);          // localStorage：登录记忆 / UI 折叠态 / 本机日志
         s.setDatabaseEnabled(true);
         s.setAllowContentAccess(false);
         s.setAllowFileAccess(true);            // 只为本机 assets 页面放行
@@ -88,7 +102,6 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient());
 
         setupVsync();
-        // 没有隐私弹窗、没有热更自检、没有网络探测：直接加载内置页面
         web.loadUrl(OfflineConfig.BASE_URL + "client.html");
     }
 
@@ -120,8 +133,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 允许 assets 根级文件 + art/ 及其多级子目录（后续铺量可按类别分目录），
-     *  仍拒绝目录穿越、空路径段与非白名单后缀。 */
+    /** 允许 assets 根级文件 + art/ 及其多级子目录，仍拒绝目录穿越与非白名单后缀。 */
     private static boolean safeAssetPath(String n) {
         if (n == null || n.isEmpty() || n.contains("..") || n.contains("\\")
                 || n.startsWith("/") || n.startsWith("private")) return false;
@@ -164,7 +176,7 @@ public class MainActivity extends Activity {
 
     // ======================= VSYNC 观测（表现层自测用，无网络） =======================
 
-    /** Choreographer 每秒汇总一次帧节拍推给 window.QM_VSYNC，供动效 / 镜头调参参考。 */
+    /** Choreographer 每秒汇总一次帧节拍推给 window.QM_VSYNC。 */
     private void setupVsync() {
         try {
             choreographer = Choreographer.getInstance();
@@ -208,8 +220,28 @@ public class MainActivity extends Activity {
     private final class QmBridge {
         @JavascriptInterface public boolean isOffline() { return true; }
         @JavascriptInterface public String getVersionName() { return BuildConfig.QM_APP_VERSION_NAME; }
-        @JavascriptInterface public String getNativeEdition() { return "offline-selftest"; }
+        @JavascriptInterface public String getNativeEdition() { return "offline-beta"; }
         @JavascriptInterface public long monotonicNow() { return android.os.SystemClock.elapsedRealtime(); }
+
+        /** 仅回机型 / 系统 / ABI / 版本，不含 IMEI、ANDROID_ID、MAC、账号、位置等标识符。 */
+        @JavascriptInterface public String getDeviceInfo() {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("brand", Build.BRAND);
+                o.put("model", Build.MODEL);
+                o.put("android", Build.VERSION.RELEASE);
+                o.put("sdk", Build.VERSION.SDK_INT);
+                o.put("abi", Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "");
+                o.put("app", BuildConfig.QM_APP_VERSION_NAME);
+                o.put("edition", "offline-beta");
+                return o.toString();
+            } catch (Exception e) { return "{}"; }
+        }
+
+        /** 工具条「隐私说明」：重新展示纯本地说明，不改变同意状态。 */
+        @JavascriptInterface public void showPrivacy() {
+            runOnUiThread(() -> PrivacyLocal.showInfo(MainActivity.this));
+        }
 
         // 本地存档 / 反馈
         @JavascriptInterface public String loadLocal(String key) { return OfflineStore.load(MainActivity.this, key); }
@@ -223,19 +255,37 @@ public class MainActivity extends Activity {
             OfflineStore.clear(MainActivity.this);
             toast("本地存档已清空");
         }
-        /** 系统文件选择器导出：单个 .json，零存储权限。 */
+
+        /** 系统文件选择器导出存档（单个 .json，零存储权限）。 */
         @JavascriptInterface public void exportSave() {
-            pendingExportJson = OfflineStore.dump(MainActivity.this);
+            queueExport(OfflineStore.dump(MainActivity.this),
+                    "danji-offline-save-" + System.currentTimeMillis() + ".json",
+                    REQ_EXPORT_SAVE);
+        }
+
+        /** 用户主动导出 Bug 报告：只有点击才生成文件，绝不自动发送。 */
+        @JavascriptInterface public void exportBugReport(String json) {
+            queueExport(json == null ? "{}" : json,
+                    "danji-bugreport-" + System.currentTimeMillis() + ".json",
+                    REQ_EXPORT_BUG);
+        }
+
+        private void queueExport(String content, String name, int req) {
+            pendingExportJson = content;
+            pendingExportName = name;
             runOnUiThread(() -> {
                 Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
                 i.setType("application/json");
-                i.putExtra(Intent.EXTRA_TITLE,
-                        "danji-offline-save-" + System.currentTimeMillis() + ".json");
-                try { startActivityForResult(i, REQ_EXPORT_SAVE); }
-                catch (Exception e) { pendingExportJson = null; toast("导出存档：文件选择器不可用"); }
+                i.putExtra(Intent.EXTRA_TITLE, name);
+                try { startActivityForResult(i, req); }
+                catch (Exception e) {
+                    pendingExportJson = null; pendingExportName = null;
+                    toast("导出失败：文件选择器不可用");
+                }
             });
         }
+
         @JavascriptInterface public void importSave() {
             runOnUiThread(() -> {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -255,11 +305,13 @@ public class MainActivity extends Activity {
             getContentResolver().takePersistableUriPermission(uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         } catch (Exception ignored) { }
-        if (req == REQ_EXPORT_SAVE) {
+        if (req == REQ_EXPORT_SAVE || req == REQ_EXPORT_BUG) {
             String content = pendingExportJson;
-            pendingExportJson = null;
-            toast(content != null && OfflineStore.writeToUri(this, uri, content)
-                    ? "存档已导出：" + uri.getLastPathSegment() : "存档导出失败");
+            String name = pendingExportName;
+            pendingExportJson = null; pendingExportName = null;
+            boolean ok = content != null && OfflineStore.writeToUri(this, uri, content);
+            toast(ok ? "已导出：" + (name == null ? uri.getLastPathSegment() : name)
+                     : "导出失败");
         } else if (req == REQ_IMPORT_SAVE) {
             String content = OfflineStore.readFromUri(this, uri);
             if (!content.isEmpty() && OfflineStore.replaceAll(this, content)) {
@@ -292,7 +344,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) { if (hasFocus) hideSystemUI(); super.onWindowFocusChanged(hasFocus); }
-    @Override public void onBackPressed() { if (web != null && web.canGoBack()) web.goBack(); else super.onBackPressed(); }
+    @Override public void onBackPressed() { if (web != null && booted && web.canGoBack()) web.goBack(); else super.onBackPressed(); }
     @Override protected void onPause() { if (web != null) web.onPause(); super.onPause(); }
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
     @Override protected void onDestroy() {

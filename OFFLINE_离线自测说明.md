@@ -1,6 +1,7 @@
-# 蛊仙传 · 纯离线单机自测说明（备案等待期内部使用）
+# 蛊仙传 · 纯离线单机公测说明（备案期间公测与收集 bug）
 
-> **不对外分发 / 不提审 / 不上传后台 / 不进任何正式产物。**
+> 按项目方 2026-12-04 指示：红线已解除，本包用于备案期间的公测与收集 bug。
+> 仍**不上传后台 / 不自动上报 / 不合并进联机正式工程**。
 > 构建与安装步骤见 `部署说明.md`；删除了什么、保留了什么见 `改动清单.md`。
 > 本包由联网正式版快照 `e61fa69` 起步，包内所有联网代码已删除。
 
@@ -11,14 +12,14 @@
 | **是** | 一个能装真机、可反复改前端表现层与数值的自测台：UI / 地块 / 镜头 / 点击反馈 / 动效 / 立绘 / 攻击特性都能在真机上看效果 |
 | **是** | 纯本地：Manifest 零权限、无 INTERNET、无 WebSocket、无热更、无第三方 SDK、无签名校验；`send()` 只写本地日志并刷新本地快照 |
 | **不是** | 线上裁决的复刻。本地快照是占位桩，战斗结果 / 掉落 / 境界推进不按线上规则运算 |
-| **不是** | 可提审、可分发的版本。隐私门控、合规披露、正式签名与版本契约均已移除 |
+| **不是** | 联机正式版。本包无账号、无实名、无平台 SDK、无版本契约；公测资料由项目方另行准备 |
 
 因此：**表现层改动可以照自测结果定稿；数值结论必须以联机包复验后再回流，且只回结论、不搬本包代码。**
 
 ## 二、链路（全在进程内）
 
 ```
-点「进入离线自测」
+点「进入单机版」
    → QM_OFFLINE.start()
    → snapshotFrame()（本地 JSON，字段沿用起点快照）
    → window.QM_RENDER_FRAME(m)（client.html 主脚本，原消息回调的 UI 部分）
@@ -35,11 +36,11 @@
 
 | 项 | 值 |
 |---|---|
-| applicationId | `com.tencent.qingmao.offline` |
-| versionName | `offline-0.1` |
-| 签名 | Android 默认 `androiddebugkey` |
-| 产物 | `app/build/outputs/apk/debug/app-debug.apk`，**绝不叫 `app-release.apk`** |
-| App 名 | `蛊仙传 · 离线自测` |
+| applicationId | `com.tencent.qingmao.offline`（debug / release 一致） |
+| versionName / versionCode | `offline-0.2` / `19` |
+| 签名 | 默认 `androiddebugkey`；配 CI Secrets 后可出正式签名包 |
+| 默认产物 | `app/build/outputs/apk/debug/app-debug.apk`；配 CI 签名 Secrets 后可出 `app-release.apk` |
+| App 名 | `蛊仙传 · 单机公测` |
 
 ## 四、随便改什么、改哪里
 
@@ -75,7 +76,23 @@
 
 模板见 `回流清单.md` 第六节。
 
-## 七、已知边界
+## 七、公测收集 Bug（零上报）
+
+```
+运行错误 / 立绘或脚本加载失败 / 未处理 Promise
+  → 只写进本机缓冲（最多 200 条）
+  → 测试者点「导出 Bug 报告」→ 系统文件选择器生成 danji-bugreport-<时间戳>.json
+  → 测试者手动回传（群 / 邮箱 / 表单，由项目方指定）
+```
+
+报告含 `meta.device`（机型 / Android 版本 / ABI / 版本号）、`bugs`、`recent_log`、
+`feedback`、`tuning`；**不含** IMEI / ANDROID_ID / MAC / 账号 / 位置等标识符。
+工具条「隐私说明」可随时重看纯本地说明；「清空错误日志」可归零。
+首次启动会先弹两按钮隐私门控，同意前不加载页面、不建 JS 桥、不写业务数据。
+
+> 若以后要改成自动回传，属于新增联网能力，需另开一轮并重新确认口径，本包不做。
+
+## 八、已知边界
 
 - 本地快照不裁决战斗与掉落，界面上的数值是占位；**数值结论必须联机包复验**。
 - `engine.js` 本体保持起点不动（只改了头部注释），`INTEGRITY.json` / `BUILD_ID.json`
@@ -84,5 +101,6 @@
   本地桩只发 `toast / notice / snapshot`，其余消息分支不会被触发。
 - 首次 Gradle 同步可能需要一次 Maven 解析 AGP 插件（构建期）；
   **运行期零出网**，装机后可直接开飞行模式验收。
-- `.github/` 已删除，本分支没有 CI；离线包只在本机 AS 构建。
-  **本分支不得设为正式工程的主分支。**
+- `.github/workflows/offline-apk.yml` 是本轮新增的**单机版打包 CI**（仅构建期联网）；
+  推到 `lindebumianye/danjiw` 后自动出 APK，详见 `部署说明.md`。
+  **本分支仍是单机专用，不合并进联机正式工程。**
