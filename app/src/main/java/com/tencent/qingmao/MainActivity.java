@@ -77,10 +77,12 @@ import java.util.zip.ZipInputStream;
 public class MainActivity extends Activity {
 
     private static final String HOST = "qm.local";
-    private static final String BASE = "http://" + HOST + "/";
-    /** 允许从 current/assets 提供的资源后缀（禁止目录穿越与私钥/脚本外泄） */
+    /** 离线自测包直接读 file:///android_asset/；联机正式版仍走 http://qm.local/ 拦截 */
+    private static final String BASE = OfflineConfig.BASE_URL;
+    /** 允许从 current/assets 提供的资源后缀（禁止目录穿越与私钥/脚本外泄）
+     *  .webp：立绘规范新增，属表现层回流项，联机热更目录同样可下发 */
     private static final Set<String> ALLOW_EXT = new HashSet<>(Arrays.asList(
-            ".html", ".js", ".json", ".css", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff2"));
+            ".html", ".js", ".json", ".css", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff2", ".webp"));
 
     /** 热更新公钥（X.509 SubjectPublicKeyInfo / DER / base64）；私钥只在出包机 tools/hotfix_keys/ */
     private static final String HOTFIX_PUB =
@@ -114,6 +116,10 @@ public class MainActivity extends Activity {
     private Choreographer choreographer;
     private Choreographer.FrameCallback frameCb;
     private long frameCount = 0, slowFrames = 0, lastFrameNs = 0, windowStartNs = 0;
+    /** 离线自测：系统文件选择器（SAF）导出 / 导入存档，零存储权限 */
+    private static final int REQ_EXPORT_SAVE = 7701;
+    private static final int REQ_IMPORT_SAVE = 7702;
+    private String pendingExportJson = null;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -134,6 +140,13 @@ public class MainActivity extends Activity {
         s.setAllowContentAccess(false);
         s.setAllowFileAccessFromFileURLs(false);
         s.setAllowUniversalAccessFromFileURLs(false);
+        // 离线自测：页面与 engine.js / offline-shim.js / art/ 全部来自 file:///android_asset/。
+        // 只放行本地 file 读取，不打开任何网络通道（shouldInterceptRequest 里非 file 一律 404）。
+        if (OfflineConfig.OFFLINE_MODE) {
+            s.setAllowFileAccess(true);
+            s.setAllowFileAccessFromFileURLs(true);
+            s.setAllowUniversalAccessFromFileURLs(true);
+        }
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         // 明文 WebSocket 与 TLS WebSocket 都放行，避免不同服务器地址下出现连接错误
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
@@ -152,6 +165,18 @@ public class MainActivity extends Activity {
 
     private void runPrivacyGate() {
         if (!integrityOk) { showIntegrityErrorPage(); return; }
+        /* 离线自测旁路：PrivacyGate.java 一行未删，只是不调用它。
+           · 不弹合规弹窗（内部自测包，不对外分发、不提审）
+           · privacyAccepted 保持 false → 不伪造「已同意」，前端据此隐藏 Tap 入口、丢 telemetry
+           · 不初始化 TapSDK、不启前台保活（保活是为长连接服务的）
+           把 OfflineConfig.BYPASS_PRIVACY_GATE 改成 false 即可回归两按钮门控验收。 */
+        if (OfflineConfig.OFFLINE_MODE && OfflineConfig.BYPASS_PRIVACY_GATE) {
+            privacyAccepted = false;
+            TapBridge.setPrivacyAccepted(false);
+            setupVsync();
+            loadGame();
+            return;
+        }
         PrivacyGate.show(this, accepted -> {
             privacyAccepted = accepted;
             TapBridge.setPrivacyAccepted(accepted);
@@ -171,6 +196,14 @@ public class MainActivity extends Activity {
     }
 
     private void loadGame() {
+        /* 离线自测唯一入口：直接加载 APK 内置页面。
+           不读 filesDir/web/current、不做启动自检、不起 checkHotfix 线程、不碰 8787。 */
+        if (OfflineConfig.OFFLINE_MODE) {
+            hotfixVersion = BuildConfig.QM_APP_VERSION;
+            hotfixStatus = "离线自测 · 热更已跳过";
+            web.loadUrl("file:///android_asset/client.html");
+            return;
+        }
         // —— 启动自检：上一版热更加载后若没走到 hotfixHealthy()，说明崩了，立即回退 ——
         if (prefs.getBoolean(K_PENDING, false)) {
             deleteDir(currentDir());
@@ -260,6 +293,16 @@ public class MainActivity extends Activity {
     private static boolean safeName(String n) {
         return n != null && !n.isEmpty() && !n.contains("/") && !n.contains("\\")
                 && !n.contains("..") && endsAllowed(n) && !n.startsWith("private");
+    }
+
+    /** 离线自测：允许 assets 根级文件 + art/ 一级资源，仍拒绝目录穿越。
+     *  art/xxx.webp 这条路径在离线包、联机 APK 内置与热更 v0.1.6+ 中完全一致。 */
+    private static boolean safeAssetPath(String n) {
+        if (n == null || n.isEmpty() || n.contains("..") || n.contains("\\")
+                || n.startsWith("/") || n.startsWith("private")) return false;
+        if (safeName(n)) return true;
+        return n.startsWith("art/") && n.indexOf('/') == 3
+                && n.lastIndexOf('/') == 3 && endsAllowed(n);
     }
 
     private PublicKey publicKey() throws Exception {
@@ -381,6 +424,13 @@ public class MainActivity extends Activity {
 
     /** 主防线：APK 签名证书 SHA-256 指纹，防二次签名 / 改包重签。留空则不启用。 */
     private void verifyIntegrity() {
+        // 离线自测包是 androiddebugkey 签的 debug 包，且 engine.js / client.html 会被反复改数值，
+        // 签名指纹与内置基线都不适用；直接旁路，别把自测包卡死。
+        if (OfflineConfig.OFFLINE_MODE) {
+            integrityOk = true;
+            integrityStatus = "离线自测包 · 完整性校验已旁路（debug + androiddebugkey）";
+            return;
+        }
         try {
             String expect = normalizeSig(BuildConfig.QM_EXPECTED_SIGNATURE_SHA256);
             if (expect.isEmpty()) { integrityStatus = "未启用（未配置签名指纹）"; return; }
@@ -550,15 +600,40 @@ public class MainActivity extends Activity {
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
     @Override protected void onDestroy() {
         stopVsync();
-        QmForegroundService.stop(this);
+        if (!OfflineConfig.OFFLINE_MODE) QmForegroundService.stop(this);
         if (web != null) web.destroy();
         super.onDestroy();
+    }
+
+    /** 离线自测：SAF 导出 / 导入结果落盘；不用 FileProvider、不申请存储权限。 */
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (!OfflineConfig.OFFLINE_MODE || res != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        try {
+            getContentResolver().takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (Exception ignored) { }
+        if (req == REQ_EXPORT_SAVE) {
+            String content = pendingExportJson;
+            pendingExportJson = null;
+            if (content != null && OfflineStore.writeToUri(this, uri, content)) {
+                setStatus("存档已导出：" + uri.getLastPathSegment());
+            } else setStatus("存档导出失败");
+        } else if (req == REQ_IMPORT_SAVE) {
+            String content = OfflineStore.readFromUri(this, uri);
+            if (!content.isEmpty() && OfflineStore.replaceAll(this, content)) {
+                setStatus("存档已导入，正在重载页面");
+                reload();
+            } else setStatus("存档导入失败：不是本包导出的 JSON");
+        }
     }
 
     /** 页面同步调用：默认地址 / 版本 / 热更状态 / 手动检查 / 健康上报 */
     private final class QmBridge {
         /** 优先级：服务端下发 > 编译期默认；玩家在登录页手动解锁的值由前端优先保留 */
         @JavascriptInterface public String getServerUrl() {
+            if (OfflineConfig.OFFLINE_MODE) return "";   // 离线包不下发任何服务器地址
             String s = prefs.getString(K_SERVER_URL, "");
             if (s == null || !s.startsWith("ws://") || s.length() > 200) return BuildConfig.QM_SERVER_URL;
             return s;
@@ -577,7 +652,9 @@ public class MainActivity extends Activity {
         // ===== Tap 登录 / 隐私门控桥（全部 try/catch 优雅降级，旧壳静默跳过）=====
         @JavascriptInterface public boolean privacyAccepted() { return privacyAccepted; }
         @JavascriptInterface public String privacyDecision() { return PrivacyGate.decision(MainActivity.this); }
-        @JavascriptInterface public boolean tapConfigured() { return TapBridge.configured(); }
+        @JavascriptInterface public boolean tapConfigured() {
+            return !OfflineConfig.OFFLINE_MODE && TapBridge.configured();  // 离线包永不显示 Tap 入口
+        }
         @JavascriptInterface public String tapState() { return TapBridge.state(); }
         @JavascriptInterface public int tapInitErrorCode() { return TapBridge.initErrorCode(); }
         @JavascriptInterface public String tapInitErrorMsg() { return TapBridge.initErrorMsg(); }
@@ -590,6 +667,14 @@ public class MainActivity extends Activity {
         }
         /** 只由 qm017Tap 的登录按钮点击触发；不自动拉起、不循环弹窗 */
         @JavascriptInterface public void tapLogin(final String scope) {
+            if (OfflineConfig.OFFLINE_MODE) {
+                // 不碰 TapBridge：直接给前端降级结果，落到自建入口
+                String js = "window.QM_TAP_RESULT&&window.QM_TAP_RESULT("
+                        + jsonStr("OFFLINE_DISABLED") + ",0,"
+                        + jsonStr("离线自测包不初始化 TapSDK") + ",null,null,null,null)";
+                runOnUiThread(() -> { if (web != null) web.evaluateJavascript(js, null); });
+                return;
+            }
             runOnUiThread(() -> TapBridge.login(MainActivity.this, scope,
                 (state, code, msg, token, scopes, openid, unionid) -> {
                     // 只透传，不解释平台码；不在这里把 openid 当 accountId 用
@@ -606,11 +691,53 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String getAppVersion() { return BuildConfig.QM_APP_VERSION; }
         @JavascriptInterface public String getHotfixVersion() { return hotfixVersion; }
         @JavascriptInterface public String getHotfixStatus() { return hotfixStatus; }
-        @JavascriptInterface public String getHotfixBase() { String b = hotfixBase(); return b == null ? "" : b; }
-        @JavascriptInterface public void checkHotfix() { new Thread(MainActivity.this::checkHotfix, "qm-hotfix-manual").start(); }
+        @JavascriptInterface public String getHotfixBase() {
+            if (OfflineConfig.OFFLINE_MODE) return "";
+            String b = hotfixBase(); return b == null ? "" : b;
+        }
+        @JavascriptInterface public void checkHotfix() {
+            if (OfflineConfig.OFFLINE_MODE) { setStatus("离线自测 · 无热更通道"); return; }
+            new Thread(MainActivity.this::checkHotfix, "qm-hotfix-manual").start();
+        }
         /** 页面收到 hello_ack / snapshot 后调用，清掉「上版可能崩了」标记 */
         @JavascriptInterface public void hotfixHealthy() {
             if (prefs.getBoolean(K_PENDING, false)) prefs.edit().putBoolean(K_PENDING, false).apply();
+        }
+
+        // ===== 离线自测：本地存档 / 导出导入 / 每轮反馈（仅离线分支，不回主工程）=====
+        @JavascriptInterface public boolean isOffline() { return OfflineConfig.OFFLINE_MODE; }
+        @JavascriptInterface public String loadLocal(String key) { return OfflineStore.load(MainActivity.this, key); }
+        @JavascriptInterface public boolean saveLocal(String key, String json) {
+            return OfflineStore.save(MainActivity.this, key, json);
+        }
+        @JavascriptInterface public boolean appendFeedback(String json) {
+            return OfflineStore.appendFeedback(MainActivity.this, json);
+        }
+        @JavascriptInterface public void resetSave() {
+            OfflineStore.clear(MainActivity.this);
+            setStatus("离线自测 · 本地存档已清空");
+        }
+        /** 系统文件选择器导出：零存储权限，产物是单个 .json，绝不叫 app-release.apk */
+        @JavascriptInterface public void exportSave() {
+            pendingExportJson = OfflineStore.dump(MainActivity.this);
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("application/json");
+                i.putExtra(Intent.EXTRA_TITLE,
+                        "danji-offline-save-" + System.currentTimeMillis() + ".json");
+                try { startActivityForResult(i, REQ_EXPORT_SAVE); }
+                catch (Exception e) { pendingExportJson = null; setStatus("导出存档：文件选择器不可用"); }
+            });
+        }
+        @JavascriptInterface public void importSave() {
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("application/json");
+                try { startActivityForResult(i, REQ_IMPORT_SAVE); }
+                catch (Exception e) { setStatus("导入存档：文件选择器不可用"); }
+            });
         }
     }
 
@@ -618,6 +745,20 @@ public class MainActivity extends Activity {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
             Uri u = req.getUrl();
+            /* 离线自测：只从 APK 内置 assets 供资源，非 file 请求一律 404（零出网）。
+               热更目录 filesDir/web/current 完全不读，避免旧热更缓存盖掉自测改动。 */
+            if (OfflineConfig.OFFLINE_MODE) {
+                if (u == null || !"file".equals(u.getScheme())) return empty(404);
+                String path = u.getPath();
+                String prefix = "/android_asset/";
+                if (path == null || !path.startsWith(prefix)) return empty(404);
+                String name = path.substring(prefix.length());
+                if (!safeAssetPath(name)) return empty(404);
+                try {
+                    return new WebResourceResponse(mime(name), "utf-8", 200, "OK",
+                            noStore(), getAssets().open(name));
+                } catch (IOException e) { return empty(404); }
+            }
             if (u == null || !HOST.equals(u.getHost())) return empty(404);
             String p = u.getPath();
             if (p == null || p.isEmpty() || "/".equals(p)) p = "/client.html";
@@ -642,6 +783,10 @@ public class MainActivity extends Activity {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
             Uri u = req.getUrl();
             if (u == null) return true;
+            if (OfflineConfig.OFFLINE_MODE) {
+                String sc = u.getScheme();
+                return !("file".equals(sc) || "about".equals(sc) || "data".equals(sc));
+            }
             return !HOST.equals(u.getHost());
         }
     }
@@ -655,6 +800,7 @@ public class MainActivity extends Activity {
         if (n.endsWith(".json")) return "application/json";
         if (n.endsWith(".css")) return "text/css";
         if (n.endsWith(".png")) return "image/png";
+        if (n.endsWith(".webp")) return "image/webp";
         return "application/octet-stream";
     }
     /** 空 404 响应：避免未命中 assets 的请求落到真实网络 */

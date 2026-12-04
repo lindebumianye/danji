@@ -31,7 +31,10 @@ public class QmForegroundService extends Service {
 
     public static final String CHANNEL_ID = "qm_keepalive";
     public static final int NOTIF_ID = 1701;
-    public static final String ACTION_STOP = "com.tencent.qingmao.STOP_KEEPALIVE";
+    /** 保留常量名供版本契约校验；实际 action 由 stopAction() 按当前包名动态生成，
+     *  离线 debug 包加 .offline 后缀也能正确停服务，不再硬编码包名。 */
+    public static final String ACTION_STOP = "STOP_KEEPALIVE";
+    public static String stopAction(Context c) { return c.getPackageName() + "." + ACTION_STOP; }
 
     @Override
     public void onCreate() {
@@ -50,7 +53,7 @@ public class QmForegroundService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+        if (intent != null && stopAction(this).equals(intent.getAction())) {
             stopForeground(true);
             stopSelf();
             return START_NOT_STICKY;
@@ -112,7 +115,7 @@ public class QmForegroundService extends Service {
     /** Activity 侧调用：退出时停保活 */
     public static void stop(Context c) {
         Intent i = new Intent(c, QmForegroundService.class);
-        i.setAction(ACTION_STOP);
+        i.setAction(stopAction(c));
         try { c.startService(i); } catch (Exception ignored) { }
     }
 }

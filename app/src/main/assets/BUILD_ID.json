@@ -3,7 +3,7 @@
   "app": "蛊仙传",
   "server_pkg": "青茅山_v3m.zip",
   "android_pkg": "安卓_v3m.zip",
-  "default_ws": "ws://8.138.91.66:8787",
+  "default_ws": "offline://local",
   "required_intents": [
     "stall_list",
     "stall_add",
@@ -27,8 +27,8 @@
     "submit_task",
     "hello"
   ],
-  "说明": "3m：无需审核的账号/密码/昵称注册、取消自动登录、统一浮层层级契约、图鉴全屏、地块详情两排、私聊/系统日志分离、炼化置顶、三寨内城布局重排。含 3l IPv6 双栈与全部历史改动。 【3m 云地址定版：安卓默认地址改为 8.138.91.66，服务端零改动】 【v0.1.0：热更新底座，patch 每次+1】",
-  "default_page": "http://8.138.91.66:8787/client.html",
+  "说明": "3m：无需审核的账号/密码/昵称注册、取消自动登录、统一浮层层级契约、图鉴全屏、地块详情两排、私聊/系统日志分离、炼化置顶、三寨内城布局重排。含 3l IPv6 双栈与全部历史改动。 【3m 云地址定版：见主工程 README，离线分支不含任何可连接地址】 【v0.1.0：热更新底座，patch 每次+1】 【offline/selftest：仅本地自测旁路快照，不回主工程、不进正式产物】",
+  "default_page": "file:///android_asset/client.html",
   "base": "v0.1",
   "patch": 5,
   "hotfix": {
@@ -36,5 +36,6 @@
     "min_native": 16,
     "sign_alg": "SHA256withRSA"
   },
-  "hotfix_version": "v0.1.5"
+  "hotfix_version": "v0.1.5",
+  "offline_note": "build_id / base / patch 保持起点快照不动，仅把默认地址字段指向本地页面；离线包不读它发起任何连接"
 }

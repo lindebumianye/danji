@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">蛊仙传</string>
+    <!-- 离线自测分支：与正式包并存时一眼可辨（仅离线，不回主工程） -->
+    <string name="app_name">蛊仙传 · 离线自测</string>
 
     <!-- D 档 / 6b 前台保活通知（低调、常驻、点开回游戏） -->
     <string name="keepalive_channel_name">在线保活</string>

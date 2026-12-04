@@ -6,6 +6,11 @@
 <title>蛊仙传</title>
 <!-- 阶段1c：客户端与本地共用同一份引擎口径；版本戳防浏览器缓存旧代码 -->
 <script src="engine.js"></script>
+<!-- 离线自测旁路：排在 engine.js 之后（要用 ENGINE.viewportOf 出真实地块）、
+     所有业务脚本之前（要抢先替换 window.WebSocket）。
+     仅在原生桥报告 OFFLINE_MODE / file:///android_asset/ 时激活；
+     浏览器打开联机正式版 client.html 时整段不生效，原有前端代码一行未删 -->
+<script src="offline-shim.js"></script>
 <script id="qm3jAlgo">
 /* 蛊仙传 · 自创蛊算法（双端同源，阶段3c-3）
    由 建自创蛊赋值.py 校验与 自创蛊_算法.py 同源；勿手改。
@@ -4062,8 +4067,8 @@ body.qm-battle #qm010Ver,body.qm-battle #qm010HotBtn{display:none}
 
   <!-- 阶段3l：默认服务器地址写死并锁定，解锁按钮与提示由 qm3lJs 注入 -->
   <label class="lb">服务器地址（默认锁定）</label>
-  <input id="url" style="width:100%" value="ws://8.138.91.66:8787"
-         placeholder="ws://8.138.91.66:8787">
+  <input id="url" style="width:100%" value="offline://local"
+         placeholder="offline://local">
   <div class="kv" id="qm3lUrlTip" style="margin:4px 0 6px">服务器：内置默认值</div>
   <button class="mini" id="qm3lUrlReset" type="button" style="margin:0 0 6px">恢复内置地址</button>
   <label class="lb">账号（2~20 字，全服唯一）</label><input id="aid" style="width:100%" placeholder="自定义账号 id，如 player1">
@@ -7613,7 +7618,7 @@ window.QM3K_INFO=function(){
 
 <script id="qm3lJs">
 /* ===== 阶段3l / 3m-云地址定版：默认服务器地址锁定 =====
-   内置默认 ws://8.138.91.66:8787，输入框只读、不可随意更改；
+   内置默认 offline://local，输入框只读、不可随意更改；
    点「解锁地址」后才允许编辑并自动保存，再点「锁定地址」回到默认。
    解锁状态与自定义地址分别存 localStorage，重开 App 仍保持。
    三层可改地址的口子（不再只写死在一处）：
@@ -7625,7 +7630,7 @@ window.QM3K_INFO=function(){
 'use strict';
 if(typeof document==='undefined')return;
 window.QM3L_READY=1;
-var BUILTIN='ws://8.138.91.66:8787';
+var BUILTIN='offline://local';
 var LEGACY=[/dns\.army|ddns|dynv6|no-ip|changeip/i,/172\.19\.0\.21/i,/^ws:\/\/127\.0\.0\.1(?::|\/|$)/i,
             /^ws:\/\/localhost(?::|\/|$)/i,/^wss:\/\//i,/:443(?:\/|$)/];
 function cleanUrl(v){
@@ -8287,7 +8292,7 @@ function open(){
     try{prev.onclose=null;prev.onerror=null;prev.close();}catch(err){}
   }
   var u=$('url')?String($('url').value||'').trim():'';
-  if(!u)u='ws://8.138.91.66:8787';
+  if(!u)u='offline://local';
   var h=helloObj();
   if(!h.account_id&&!window.__QM_TAP_PKT){paint('bad','缺少账号 · 点此重试');NET.stopped=true;return;}
   var ws;
