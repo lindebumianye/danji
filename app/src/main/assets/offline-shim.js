@@ -180,14 +180,43 @@
       viewport: S.state.viewport, offline: true
     };
   }
-  function renderFrame(retry) {
+  function emitFrame(frame, retry) {
     if (typeof window.QM_RENDER_FRAME === 'function') {
-      try { window.QM_RENDER_FRAME(snapshotFrame()); } catch (e) {
+      try { window.QM_RENDER_FRAME(frame); } catch (e) {
         try { console.warn('[offline] 渲染帧失败：' + e); } catch (x) { }
       }
       return;
     }
-    if (retry < 5) setTimeout(function () { renderFrame(retry + 1); }, 80);
+    if (retry < 5) setTimeout(function () { emitFrame(frame, retry + 1); }, 80);
+  }
+  function renderFrame(retry) { emitFrame(snapshotFrame(), retry); }
+
+  /* 本地图鉴：数据来自 art/gu_index.js（152 张蛊虫立绘），不走任何请求。
+     过滤条件与既有 askCodex() 一致：转数 OR / 流派 OR / 组间 AND / 名称关键词。 */
+  function codexFrame(q) {
+    var list = (window.GU_ART_LIST ? window.GU_ART_LIST() : []);
+    var kind = String((q && q.kind) || '蛊虫');
+    var zhuan = (q && q.zhuan) || [], schools = (q && q.schools) || [];
+    var kw = String((q && q.q) || '').trim();
+    var arr = list.filter(function (x) {
+      if (zhuan.length && zhuan.indexOf(x.r) < 0) return false;
+      if (schools.length) {
+        var hit = schools.some(function (s) {
+          return x.dao === s || String(x.dao || '').split(/[／\/]/)[0] === s;
+        });
+        if (!hit) return false;
+      }
+      if (kw && String(x.n).indexOf(kw) < 0 && String(x.dao).indexOf(kw) < 0) return false;
+      return true;
+    }).map(function (x) {
+      return {
+        名称: x.n, 转数: x.r, 流派: x.dao || '待校订', 描述: '',
+        形态: x.shape || '', 已获得: true,
+        立绘: (window.QM_ART ? window.QM_ART.url(x.f) : ('art/' + x.f))
+      };
+    });
+    return { type: 'codex', kind: kind, items: arr,
+             total: list.length, count: arr.length, columns: 8, offline: true };
   }
   function toastLocal(msg) {
     try { if (window.toast) { window.toast(msg, false, 1600); return; } } catch (e) { }
@@ -212,8 +241,12 @@
     intent: function (o) {
       if (!o || typeof o !== 'object') return false;
       logIntent(o);
-      renderFrame(0);                       // 每次操作都让 UI / 动效 / 点击反馈链路跑一遍
-      toastLocal('[本地] ' + String(o.type || 'intent') + ' 已记录（' + S.log.length + '）');
+      if (o.type === 'codex_query') {
+        emitFrame(codexFrame(o), 0);        // 图鉴：直接给本地 152 条立绘数据
+      } else {
+        renderFrame(0);                     // 其余意图让 UI / 动效 / 点击反馈链路跑一遍
+        toastLocal('[本地] ' + String(o.type || 'intent') + ' 已记录（' + S.log.length + '）');
+      }
       saveState();
       return true;
     },
@@ -241,6 +274,19 @@
     },
     preload: function (list) {
       (list || []).forEach(function (n) { try { new Image().src = T.artBase + n; } catch (e) { } });
+    },
+    /* 真机自检：逐个加载，回调 {ok,total}；缺图不抛异常，只在结果里体现 */
+    verify: function (files, cb) {
+      var list = (files && files.length) ? files
+        : ['gu_y1_001.webp', 'gu_y1_018.webp', 'gu_y2_001.webp', 'gu_y2_104.webp'];
+      var done = 0, ok = 0, total = list.length;
+      list.forEach(function (f) {
+        var im = new Image();
+        im.onload = function () { done++; ok++; if (done === total && cb) cb({ ok: ok, total: total }); };
+        im.onerror = function () { done++; if (done === total && cb) cb({ ok: ok, total: total }); };
+        im.src = T.artBase + f;
+      });
+      if (!total && cb) cb({ ok: 0, total: 0 });
     }
   };
 
@@ -294,6 +340,16 @@
         return new Date(x.t).toLocaleTimeString() + ' ' + x.type;
       }).join('\n');
       window.alert('最近操作（共 ' + S.log.length + ' 条）\n\n' + (tail || '（空）'));
+    }));
+    row.appendChild(btn('立绘自检', function () {
+      if (!window.QM_ART || !window.QM_ART.verify) { toastLocal('立绘模块未加载'); return; }
+      var n = (window.GU_ART_INDEX && window.GU_ART_INDEX.count) || 0;
+      toastLocal('正在校验立绘…（索引 ' + n + ' 张）');
+      window.QM_ART.verify(null, function (r) {
+        toastLocal(r.ok === r.total
+          ? '立绘加载正常 · 抽检 ' + r.ok + '/' + r.total + ' · 索引 ' + n + ' 张'
+          : '立绘加载异常 · 成功 ' + r.ok + '/' + r.total + '，请检查 art/ 目录');
+      });
     }));
     row.appendChild(btn('调数值', function () {
       var k = window.prompt('调参键（hitFlashMs / cameraShakeMs / moveAnimMs / attackWindupMs / comboWindowMs / dropCurve）');

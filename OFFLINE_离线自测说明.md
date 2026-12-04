@@ -48,7 +48,7 @@
 | 战斗手感 / 点击反馈 / 镜头 | `assets/client.html` 的 CSS、`render()` 相关片段、`qm011Fx` / `qm013Feel`；`QM_OFFLINE_TUNING` 的 `hitFlashMs / cameraShakeMs / moveAnimMs` | 改完重新 Build APK 装真机 |
 | 数值节奏 / 技能前摇 / 掉落曲线 | `offline-shim.js` 的 `QM_OFFLINE_TUNING`（`attackWindupMs / comboWindowMs / dropCurve`），或工具条「调数值」按钮 | **只作为结论来源**，不是线上裁决 |
 | 地块与 UI 视觉 | `assets/client.html` 的 CSS / `renderMap()`，同源 `engine.js` 的 `WORLD` 常量 | 本地快照用 `ENGINE.viewportOf()` 出真实地块 |
-| 立绘与攻击特性 | 先按 `assets/art/README.md` 的规范命名 / 尺寸 / 路径，再铺量 | 路径统一相对 `art/`，回流目标工程可直接复用 |
+| 立绘与攻击特性 | 立绘已铺量在 `assets/art/`（152 张 WebP + `gu_index.js`）；改图鉴卡片 / 详情布局就改 `client.html` 的 `qmGuArtCss` / `renderCodex()` / `openCxDetail()` | 路径统一相对 `art/`，回流目标工程可直接复用；加新蛊只需放图 + 在 `gu_index.js` 加一条 |
 
 改 `client.html` 时注意：`engine.js` → `offline-shim.js` → 业务脚本的加载顺序不能动；
 `send()` 必须继续指向 `QM_OFFLINE.intent()`。

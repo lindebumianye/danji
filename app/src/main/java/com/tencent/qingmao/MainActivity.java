@@ -120,13 +120,17 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 允许 assets 根级文件 + art/ 一级资源，仍拒绝目录穿越。 */
+    /** 允许 assets 根级文件 + art/ 及其多级子目录（后续铺量可按类别分目录），
+     *  仍拒绝目录穿越、空路径段与非白名单后缀。 */
     private static boolean safeAssetPath(String n) {
         if (n == null || n.isEmpty() || n.contains("..") || n.contains("\\")
                 || n.startsWith("/") || n.startsWith("private")) return false;
         if (safeName(n)) return true;
-        return n.startsWith("art/") && n.indexOf('/') == 3
-                && n.lastIndexOf('/') == 3 && endsAllowed(n);
+        if (!n.startsWith("art/")) return false;
+        for (String seg : n.split("/")) {
+            if (seg.isEmpty() || seg.equals(".")) return false;
+        }
+        return endsAllowed(n);
     }
     private static boolean safeName(String n) {
         return n != null && !n.contains("/") && !n.contains("\\")
@@ -141,10 +145,11 @@ public class MainActivity extends Activity {
         Map<String, String> h = new HashMap<>(); h.put("Cache-Control", "no-store"); return h;
     }
     private static String mime(String n) {
-        if (n.endsWith(".html")) return "text/html";
-        if (n.endsWith(".js")) return "application/javascript";
-        if (n.endsWith(".json")) return "application/json";
-        if (n.endsWith(".css")) return "text/css";
+        // 显式带 charset：art/gu_index.js 里是中文蛊名，避免 WebView 按默认编码解成乱码
+        if (n.endsWith(".html")) return "text/html; charset=utf-8";
+        if (n.endsWith(".js")) return "application/javascript; charset=utf-8";
+        if (n.endsWith(".json")) return "application/json; charset=utf-8";
+        if (n.endsWith(".css")) return "text/css; charset=utf-8";
         if (n.endsWith(".png")) return "image/png";
         if (n.endsWith(".webp")) return "image/webp";
         if (n.endsWith(".md")) return "text/markdown";
