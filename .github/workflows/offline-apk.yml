@@ -41,6 +41,25 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
+      - name: 可选签名 release（配置 4 个 Secrets 后才执行）
+        env:
+          QM_SIGNING_KEYSTORE_BASE64: ${{ secrets.QM_SIGNING_KEYSTORE_BASE64 }}
+          QM_SIGNING_STORE_PASSWORD: ${{ secrets.QM_SIGNING_STORE_PASSWORD }}
+          QM_SIGNING_KEY_ALIAS: ${{ secrets.QM_SIGNING_KEY_ALIAS }}
+          QM_SIGNING_KEY_PASSWORD: ${{ secrets.QM_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -e
+          if [ -z "$QM_SIGNING_KEYSTORE_BASE64" ]; then
+            echo "未配置签名 Secrets，跳过 release，仅出 debug"
+            exit 0
+          fi
+          JKS="$RUNNER_TEMP/qm-release.jks"
+          echo "$QM_SIGNING_KEYSTORE_BASE64" | base64 -d > "$JKS"
+          export QM_SIGNING_KEYSTORE_FILE="$JKS"
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          rm -f "$JKS"
+
       - name: APK 层终验
         run: |
           set -e
@@ -55,5 +74,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: danji-offline-apk-${{ github.run_number }}
-          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: warn
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release.apk
           retention-days: 30
