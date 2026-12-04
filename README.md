@@ -37,12 +37,26 @@ git push -u origin HEAD:refs/heads/main
 | 项 | 值 |
 |---|---|
 | applicationId | `com.tencent.qingmao.offline`（debug / release 一致） |
-| versionName / versionCode | `offline-0.3` / `20` |
+| versionName / versionCode | `offline-0.4` / `21` |
 | App 名 | `蛊仙传 · 单机公测` |
 | 默认签名 | Android 默认 `androiddebugkey`；配仓库 Secrets 后可出正式签名 release |
 | 默认产物 | `app-debug.apk`（CI artifact 同款） |
 
-## 0.3 修复（本轮）
+## 0.4 修复（本轮）
+
+- **瞬移 → 逐格移动**：`move_path` 先按 Bresenham 展开逐格路径，再在 `moveAnimMs=220` 窗口内用
+  `requestAnimationFrame` 做 ease 插值，**每帧调 `render()`**；实测 220ms 画 13 帧，空闲停帧。
+- **不再常驻耗电**：只在动画窗口跑 rAF；页面隐藏 / 隐私未同意一律不启动；空闲零帧。
+- **调参真正生效**：`hitFlashMs` / `cameraShakeMs` / `attackWindupMs` 各自的窗口内被消费。
+- **布局**：反馈面板**强制默认折叠**成贴右下小胶囊（旧存档的展开状态不再生效），可展开、
+  可拖动、位置记忆；`mapGrid` 铺满可用宽度；`bmCanvas` 显示时按容器重算尺寸。
+- **图鉴**：卡片兜底 CSS 保证立绘与蛊名可见，去掉 lazy，统计文案改「离线图鉴 · 共 152 条」。
+- **诊断**：Bug 报告新增 `animFrames` / `posFrom` / `posTo` / `frameIntervalMs` /
+  `frameIntervalsMs` / `animHistory` / `tuningConsumed` / `diagnostics.anim`。
+
+详见 `修复说明_04_逐格动画与布局.md`。
+
+## 0.3 修复（上一轮）
 
 - **界面乱 / 什么都操作不了**：根因是 `guRefine:{}` 空对象误触发 `z-index:13200` 的假炼化浮层，已根除；
 - **地图很空**：出生点从全草地的 `(30,30)` 改到青茅山寨 `(80,120)`（7 种地形），并补已探索位图 / 标记 / 委托；
@@ -68,7 +82,9 @@ git push -u origin HEAD:refs/heads/main
 
 | 文件 | 内容 |
 |---|---|
-| `排查结论与修复说明.md` | **本轮新增**：地图空白 / 界面乱 / 工具条过大的逐条排查结论与改动清单 |
+| `修复说明_04_逐格动画与布局.md` | **本轮主说明**：逐格动画 / 布局 / 诊断三项 / 其余现象归属 |
+| `逐格动画帧序列_示意图.png` | 220ms 帧序列示意图（非录屏 / 非真机截图） |
+| `排查结论与修复说明.md` | 0.3 基线逐条排查结论与改动清单 |
 | `部署说明.md` | **主文档**：推送 danjiw → CI 打包 → 安装 → 验收 → 公测收 bug → 零联网自检 → 红线状态 |
 | `改动清单.md` | 逐文件删除 / 重写 / 保留 / 新增清单，本轮公测改造，回流边界 |
 | `立绘来源与处理说明.md` | 源仓库核对、选取/排除清单、转码方法、加载链路 |

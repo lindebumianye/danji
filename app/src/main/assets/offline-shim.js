@@ -9,7 +9,7 @@
  *   ④ 公测向：本机 Bug 缓冲（window.onerror、资源失败、未处理 Promise）+
  *      「导出 Bug 报告」——**只有用户主动点击才生成文件，绝不自动发送**。
  *
- *   ⑤ offline-0.3 修复：移动意图真正改本地快照（出生点改到地形丰富的青茅山）、
+ *   ⑤ offline-0.4 修复：移动意图真正改本地快照（出生点改到地形丰富的青茅山）、
  *      空对象 guRefine 不再误弹炼化浮层、反馈面板可收缩可拖动、Bug 报告带诊断字段。
  *
  *   ⚠ 本地快照是「自测桩」，不是线上裁决复刻：战斗结果 / 掉落 / 境界推进
@@ -78,8 +78,11 @@
         var e = null; try { e = document.getElementById(id); } catch (x) { }
         if (!e) return { id: id, exists: false };
         var cs = {}; try { cs = window.getComputedStyle ? window.getComputedStyle(e) : {}; } catch (x) { }
+        var rc = {}; try { rc = e.getBoundingClientRect ? e.getBoundingClientRect() : {}; } catch (x) { }
         return { id: id, exists: true, width: e.width || 0, height: e.height || 0,
                  clientWidth: e.clientWidth || 0, clientHeight: e.clientHeight || 0,
+                 rectW: Math.round(rc.width || 0), rectH: Math.round(rc.height || 0),
+                 cssWidth: e.style.width || '', cssHeight: e.style.height || '',
                  display: cs.display || '' };
       });
     },
@@ -95,6 +98,20 @@
       });
       return out;
     },
+    anim: function () {
+      /* 运行时才访问 A（QM_ANIM 在本对象之后定义），避免初始化顺序问题 */
+      var a = window.QM_ANIM;
+      if (!a) return null;
+      return {
+        running: a.running, privacyOk: a.privacyOk, hidden: a.hidden,
+        animFrames: a.animFrames, posFrom: a.from, posTo: a.to, posNow: a.posNow,
+        pathLen: a.path.length, durationMs: a.duration,
+        frameIntervalMs: a.last ? a.last.frameIntervalMs : 0,
+        last: a.last, history: a.history.slice(), fx: {
+          flashMs: a.fx.flashMs, shakeMs: a.fx.shakeMs, windupMs: a.fx.windupMs
+        }
+      };
+    },
     snapshot: function () {
       var e = window.__QM_EARLY;
       return {
@@ -109,6 +126,7 @@
         containers: D.containers(),
         canvases: D.canvases(),
         resourceFailures: D.resourceFailures(),
+        anim: D.anim(),
         toolbar: window.QM_BAR_STATE ? window.QM_BAR_STATE() : null
       };
     }
@@ -125,6 +143,9 @@
       window.QM_VSYNC_INFO.slow = Number(d.slow) || 0;
       window.QM_VSYNC_INFO.ts = Number(d.ts) || 0;
       window.QM_VSYNC_INFO.updates++;
+      /* native 每秒汇总一次仅作观测；动画主驱动是 requestAnimationFrame，
+         它本身由系统 Choreographer / VSYNC 对齐，不重复驱动、不常驻耗电。 */
+      window.QM_VSYNC_INFO.lastNativeTs = Number(d.ts) || 0;
     } catch (e) { }
   };
 
@@ -185,7 +206,7 @@
   var S = window.QM_OFFLINE_STATE = { state: null, log: [] };
 
   function defaultState() {
-    /* offline-0.3：出生点从 (30,30) 改到青茅山寨 (80,120)。
+    /* 出生点从 (30,30) 改到青茅山寨 (80,120)。
        (30,30) 用 ENGINE.viewportOf 取到的是 15×15 全「草地」，地图当然一片空；
        (80,120) 有寨墙 / 竹林 / 路 / 草地 / 竹林深处 / 青茅山 / 醉肆 共 7 种地形。
        只改离线桩数据，engine.js 同源规则一行不动。 */
@@ -232,7 +253,7 @@
         ],
         task: { name: '单机演示委托', event: { r: r, c: c + 1, done: false } },
         logs: [
-          '单机公测包 offline-0.3 已就绪',
+          '单机公测包 offline-0.4 已就绪（逐格移动已开）',
           '点地图格可移动；工具条可收缩、可拖动',
           '图鉴含 152 张蛊虫立绘；所有数据仅存本机'
         ],
@@ -299,6 +320,222 @@
   }
   function renderFrame(retry) { emitFrame(snapshotFrame(), retry); }
 
+  /* ================= offline-0.4：本地补间动画（rAF / VSYNC 对齐） =================
+     修复前：一次 move_path 意图只画 1 帧（直接赋值新位置），角色「瞬移」；
+     T.moveAnimMs / hitFlashMs / cameraShakeMs / attackWindupMs 只有数值、
+     没有任何逐帧消费。用户判据：renderFrameCount ≈ 意图数 + 首帧。
+
+     现在：
+       · posFrom→posTo 先用 Bresenham 展开成**逐格路径**（绝不一步跨 9 格）；
+       · 在 moveAnimMs 窗口内用 requestAnimationFrame 做 ease 插值，
+         每帧重算 viewport / tile 并调 renderFrame() → render() 真正重绘；
+       · 窗口结束 cancel 掉 rAF，空闲零帧；页面隐藏或隐私未同意不启动；
+       · hitFlashMs / cameraShakeMs / attackWindupMs 也各自在窗口内被消费。
+     WebView 的 rAF 由系统 Choreographer 驱动，等价于 native VSYNC 逐帧，
+     因此不需要改动 MainActivity 的每秒汇总观测逻辑。 */
+  var A = window.QM_ANIM = {
+    running: false,
+    privacyOk: false,          // 只有 QM_OFFLINE.start()（隐私同意后）才置 true
+    hidden: false,
+    from: null, to: null, posNow: null,
+    path: [],                  // 逐格路径（含起点）
+    startTs: 0, duration: 220,
+    animFrames: 0, frameTs: [],
+    last: null, history: [],   // 最近一次 / 最近 8 次移动记录
+    fx: { flashMs: 0, shakeMs: 0, windupMs: 0 }
+  };
+  var wids = [];               // 所有在跑的窗口句柄，用于统一 cancel
+
+  function easeInOut(p) { return p < 0.5 ? 2*p*p : 1 - Math.pow(-2*p+2, 2)/2; }
+
+  /** from→to 按格展开（Bresenham），路径里每一格都是相邻格。 */
+  function gridPath(r0, c0, r1, c1) {
+    var out = [{ r: r0, c: c0 }];
+    var dr = Math.abs(r1-r0), dc = Math.abs(c1-c0);
+    var sr = r0 < r1 ? 1 : -1, sc = c0 < c1 ? 1 : -1;
+    var err = dr - dc, r = r0, c = c0, guard = 0;
+    while ((r !== r1 || c !== c1) && guard++ < 512) {
+      var e2 = 2 * err;
+      if (e2 > -dc) { err -= dc; r += sr; }
+      if (e2 < dr)  { err += dr; c += sc; }
+      out.push({ r: r, c: c });
+    }
+    return out;
+  }
+  function pathPassable(path) {
+    var E = window.ENGINE;
+    if (!E || !E.passableWorld) return true;
+    for (var i = 1; i < path.length; i++) {
+      try { if (!E.passableWorld(path[i].r, path[i].c, false)) return false; }
+      catch (e) { return false; }
+    }
+    return true;
+  }
+  /** 把当前插值位置写回本地快照；viewport 每帧跟着中心格重算，屏幕可见逐格移动。 */
+  function applyPos(r, c, fr, fc) {
+    var E = window.ENGINE, st = S.state;
+    if (!st) return;
+    st.tile.r = r; st.tile.c = c;
+    try {
+      st.tile.name = (E && E.tileWorld ? E.tileWorld(r, c) : '') || st.tile.name || '草地';
+    } catch (e) { }
+    var vp = null;
+    try { vp = E && E.viewportOf ? E.viewportOf(r, c) : null; } catch (e) { }
+    if (vp && Array.isArray(vp.grid)) { st.player.viewport = vp; st.viewport = vp; }
+    A.posNow = { r: fr, c: fc };
+  }
+  function mapGridEl() {
+    try { return document.getElementById('mapGrid'); } catch (e) { return null; }
+  }
+  function addFx(cls) { var g = mapGridEl(); if (g) g.classList.add(cls); }
+  function delFx(cls) { var g = mapGridEl(); if (g) g.classList.remove(cls); }
+  function clearFx() {
+    var g = mapGridEl(); if (!g) return;
+    g.classList.remove('qm-anim-moving', 'qm-hit-flash', 'qm-shake', 'qm-windup');
+  }
+
+  /** 统一窗口驱动：只在自己的窗口内跑 rAF，窗口结束即停，绝非常驻循环。 */
+  function runWindow(ms, onFrame, onEnd) {
+    if (!A.privacyOk || A.hidden) { if (onEnd) onEnd(true); return; }
+    var t0 = (window.performance && performance.now) ? performance.now() : Date.now();
+    var n = 0, id = null;
+    function nowMs() {
+      return (window.performance && performance.now) ? performance.now() : Date.now();
+    }
+    function step() {
+      if (A.hidden) { if (onEnd) onEnd(true); return; }
+      var p = Math.min(1, (nowMs() - t0) / Math.max(1, ms));
+      n++;
+      if (onFrame) onFrame(easeInOut(p), p, n);
+      if (p >= 1) { if (onEnd) onEnd(false); return; }
+      id = window.requestAnimationFrame ? window.requestAnimationFrame(step) : setTimeout(step, 16);
+      wids.push(id);
+    }
+    id = window.requestAnimationFrame ? window.requestAnimationFrame(step) : setTimeout(step, 16);
+    wids.push(id);
+  }
+  function cancelWindows() {
+    wids.forEach(function (id) {
+      try { if (window.cancelAnimationFrame) window.cancelAnimationFrame(id); } catch (e) { }
+      try { clearTimeout(id); } catch (e) { }
+    });
+    wids.length = 0;
+  }
+
+  /** 消费 hitFlashMs：点击反馈闪烁（一次性定时器，不是循环）。 */
+  function fxFlash(ms) {
+    A.fx.flashMs = ms;
+    var g = mapGridEl();
+    if (g) { try { g.style.setProperty('--qm-flash-ms', ms + 'ms'); } catch (e) { } }
+    addFx('qm-hit-flash');
+    setTimeout(function () { delFx('qm-hit-flash'); }, ms);
+  }
+  /** 消费 cameraShakeMs：镜头轻震窗口。 */
+  function fxShake(ms) {
+    A.fx.shakeMs = ms;
+    var g = mapGridEl();
+    if (g) { try { g.style.setProperty('--qm-shake-ms', ms + 'ms'); } catch (e) { } }
+    addFx('qm-shake');
+    setTimeout(function () { delFx('qm-shake'); }, ms);
+  }
+  /** 消费 attackWindupMs：攻击类意图的前摇窗口，窗口内逐帧重绘。 */
+  function fxWindup(ms) {
+    A.fx.windupMs = ms;
+    addFx('qm-windup');
+    runWindow(ms, function (ep, raw, n) {
+      if (n % 2 === 0) renderFrame(0);       // 前摇窗口内确实有逐帧消费
+    }, function () { delFx('qm-windup'); });
+  }
+
+  /** 启动一次逐格移动；新意图会从当前插值格重新规划，不排队、不卡死。 */
+  function startMove(r, c) {
+    var st = S.state;
+    if (!st || !st.tile || !A.privacyOk || A.hidden) return;
+    var to = { r: +r, c: +c };
+    if (!isFinite(to.r) || !isFinite(to.c)) return;
+    var from = A.posNow
+      ? { r: Math.round(A.posNow.r), c: Math.round(A.posNow.c) }
+      : { r: +st.tile.r, c: +st.tile.c };
+    var path = gridPath(from.r, from.c, to.r, to.c);
+    if (path.length > 1 && !pathPassable(path)) {
+      toastLocal('路径上有不可通行地格，已取消移动');
+      renderFrame(0);
+      return;
+    }
+    stopMove();                              // 打断上一次移动
+    A.from = from; A.to = to; A.path = path;
+    A.duration = Math.max(60, +T.moveAnimMs || 220);
+    A.startTs = Date.now(); A.animFrames = 0; A.frameTs = [];
+    A.running = true;
+    fxFlash(Math.max(16, +T.hitFlashMs || 120));
+    fxShake(Math.max(16, +T.cameraShakeMs || 180));
+    addFx('qm-anim-moving');
+    runWindow(A.duration, function (ep) {
+      var idx = ep * (A.path.length - 1);
+      var i0 = Math.min(A.path.length - 1, Math.floor(idx));
+      var frac = idx - i0;
+      var p0 = A.path[i0], p1 = A.path[Math.min(A.path.length - 1, i0 + 1)] || p0;
+      var fr = p0.r + (p1.r - p0.r) * frac;
+      var fc = p0.c + (p1.c - p0.c) * frac;
+      applyPos(Math.round(fr), Math.round(fc), fr, fc);
+      renderFrame(0);                        // ← 每帧真正调 render()
+      A.animFrames++;
+      A.frameTs.push(Date.now());
+    }, finishMove);
+  }
+  function finishMove(aborted) {
+    var st = S.state, p = st && st.player, w = st && st.world;
+    if (!st || !A.to) { A.running = false; return; }
+    var r = A.to.r, c = A.to.c;
+    applyPos(r, c, r, c);
+    renderFrame(0);                          // 落定帧
+    A.animFrames++; A.frameTs.push(Date.now());
+    /* 天数 / 探索 / 日志只在动画结束时落定一次，不随插值帧反复写 */
+    try {
+      w.days = (+w.days || 1) + 0.05;
+      w.date = '单机 · 第 ' + Math.floor(w.days) + ' 天';
+      var cols = (st.cfg && st.cfg.worldCols) || 400;
+      var arr = p.explored || (p.explored = []);
+      for (var dr = -3; dr <= 3; dr++) for (var dc = -3; dc <= 3; dc++) {
+        var rr = r + dr, cc = c + dc;
+        if (rr < 0 || cc < 0 || cc >= cols) continue;
+        var id = rr * cols + cc, wi = id >>> 5, bit = id & 31;
+        arr[wi] = (arr[wi] || 0) | (1 << bit);
+      }
+    } catch (e) { }
+    if (!Array.isArray(p.logs)) p.logs = [];
+    p.logs.push('移动到 r' + r + ' c' + c + ' · ' + st.tile.name);
+    if (p.logs.length > 30) p.logs.shift();
+    var intervals = [];
+    for (var i = 1; i < A.frameTs.length; i++) intervals.push(A.frameTs[i] - A.frameTs[i - 1]);
+    var sum = 0; for (var k = 0; k < intervals.length; k++) sum += intervals[k];
+    var avg = intervals.length ? Math.round(sum / intervals.length * 10) / 10 : 0;
+    A.last = {
+      type: 'move', posFrom: A.from, posTo: A.to, pathLen: A.path.length,
+      animFrames: A.animFrames, durationMs: A.duration,
+      frameIntervalMs: avg, frameIntervalsMs: intervals,
+      aborted: !!aborted, ts: Date.now()
+    };
+    A.history.push(A.last); if (A.history.length > 8) A.history.shift();
+    A.running = false;
+    clearFx();
+    saveState();
+    toastLocal('[本地] 逐格移动 r' + A.from.r + ',' + A.from.c +
+               ' → r' + r + ',' + c + ' · ' + A.animFrames + ' 帧 / ' + A.duration + 'ms');
+  }
+  function stopMove() {
+    if (A.running) { cancelWindows(); A.running = false; }
+    clearFx();
+  }
+  /* 页面隐藏：立刻停帧并把角色直接落定到 posTo，不留在中间格 */
+  try {
+    document.addEventListener('visibilitychange', function () {
+      A.hidden = !!document.hidden;
+      if (A.hidden && A.running) { stopMove(); finishMove(true); }
+    });
+  } catch (e) { }
+
+
   /* 本地图鉴：数据来自 art/gu_index.js（152 张蛊虫立绘），不走任何请求。
      过滤条件与既有 askCodex() 一致：转数 OR / 流派 OR / 组间 AND / 名称关键词。 */
   function codexFrame(q) {
@@ -326,39 +563,11 @@
     return { type: 'codex', kind: kind, items: arr,
              total: list.length, count: arr.length, columns: 8, offline: true };
   }
-  /* offline-0.3：移动意图真正改本地快照并重发帧。
+  /* offline-0.4：移动改为 rAF 逐格补间。
      修复前 intent() 只 logIntent + 重发同一份快照，r/c 日志在变但
      tile / viewport 永远不动，于是「点了有反应、屏幕没变化」。 */
-  function moveLocal(r, c) {
-    var E = window.ENGINE, st = S.state, p = st.player, w = st.world;
-    if (!st || !p || !w || !isFinite(r) || !isFinite(c)) return;
-    var passable = true;
-    try { if (E && E.passableWorld) passable = !!E.passableWorld(r, c, false); } catch (e) { }
-    if (!passable) { toastLocal('该地格不可通行'); renderFrame(0); return; }
-    var name = '';
-    try { name = (E && E.tileWorld ? E.tileWorld(r, c) : '') || ''; } catch (e) { }
-    st.tile.r = r; st.tile.c = c; st.tile.name = name || '草地';
-    var vp = null;
-    try { vp = E && E.viewportOf ? E.viewportOf(r, c) : null; } catch (e) { }
-    if (vp && Array.isArray(vp.grid)) { p.viewport = vp; st.viewport = vp; }
-    w.days = (+w.days || 1) + 0.05;
-    w.date = '单机 · 第 ' + Math.floor(w.days) + ' 天';
-    try {
-      var cols = (st.cfg && st.cfg.worldCols) || 400;
-      var arr = p.explored || (p.explored = []);
-      for (var dr = -3; dr <= 3; dr++) for (var dc = -3; dc <= 3; dc++) {
-        var rr = r + dr, cc = c + dc;
-        if (rr < 0 || cc < 0 || cc >= cols) continue;
-        var idx = rr * cols + cc, wi = idx >>> 5, bit = idx & 31;
-        arr[wi] = (arr[wi] || 0) | (1 << bit);
-      }
-    } catch (e) { }
-    if (!Array.isArray(p.logs)) p.logs = [];
-    p.logs.push('移动到 r' + r + ' c' + c + ' · ' + st.tile.name);
-    if (p.logs.length > 30) p.logs.shift();
-    renderFrame(0);
-    toastLocal('[本地] 已移动至 r' + r + ' c' + c + ' · ' + st.tile.name);
-  }
+  /** 兼容入口：真正的逐格驱动在 QM_ANIM.startMove()；保留函数名便于回流与自检。 */
+  function moveLocal(r, c) { startMove(r, c); }
 
   function toastLocal(msg) {
     try { if (window.toast) { window.toast(msg, false, 1600); return; } } catch (e) { }
@@ -418,8 +627,10 @@
 
   /* ---------- 纯本地意图分发（全局唯一 send 落点，无任何连接对象） ---------- */
   var api = window.QM_OFFLINE = {
-    version: 'offline-0.3',
+    version: 'offline-0.4',
     start: function () {
+      /* 隐私门控「同意并进入」后才置 true；未同意时 QM_ANIM 一律不启动 rAF */
+      A.privacyOk = true;
       try {
         var n = document.getElementById('nick');
         if (n && n.value && S.state && S.state.player) S.state.player.nick = n.value.trim();
@@ -437,8 +648,12 @@
       if (o.type === 'codex_query') {
         emitFrame(codexFrame(o), 0);        // 图鉴：直接给本地 152 条立绘数据
       } else if (o.type === 'move_path' && o.r != null && o.c != null) {
-        moveLocal(+o.r, +o.c);              // 真正改本地快照 → 屏幕可见变化
+        moveLocal(+o.r, +o.c);              // rAF 逐格补间 → 220ms 内多帧可见过程
       } else {
+        /* 攻击 / 技能 / 切磋类意图：消费 attackWindupMs，窗口内逐帧重绘。
+           离线桩没有战斗裁决，这里只跑表现层前摇并留诊断，不伪造战斗结果。 */
+        if (/(attack|skill|fight|spar|battle|use_gu)/i.test(String(o.type || '')))
+          fxWindup(Math.max(16, +T.attackWindupMs || 260));
         renderFrame(0);                     // 其余意图让 UI / 动效 / 点击反馈链路跑一遍
         toastLocal('[本地] ' + String(o.type || 'intent') + ' 已记录（' + S.log.length + '）');
       }
@@ -463,12 +678,28 @@
       var diag = {};
       try { diag = (window.QM_DIAG && window.QM_DIAG.snapshot) ? window.QM_DIAG.snapshot() : {}; }
       catch (e) { diag = { error: String(e) }; }
+      /* offline-0.4：一眼看出「220ms 里画了 13 帧」还是「只画了 1 帧」。
+         animFrames / posFrom / posTo / frameIntervalMs 为本轮要求新增的诊断项。 */
+      var L = A.last || {};
       return JSON.stringify({
         meta: { edition: 'offline-beta', version: api.version, exported_at: Date.now(),
                 device: dev, bug_count: BUGS.length, log_count: S.log.length,
                 renderFrameCount: D.renderFrameCount, lastFrameTs: D.lastFrameTs,
                 lastFrameType: D.lastFrameType,
                 readyState: document.readyState,
+                animFrames: L.animFrames || 0,
+                posFrom: L.posFrom || null,
+                posTo: L.posTo || null,
+                frameIntervalMs: L.frameIntervalMs || 0,
+                frameIntervalsMs: L.frameIntervalsMs || [],
+                animDurationMs: L.durationMs || A.duration,
+                animPathLen: L.pathLen || 0,
+                animAborted: !!L.aborted,
+                animHistory: A.history.slice(),
+                tuningConsumed: {
+                  moveAnimMs: A.duration, hitFlashMs: A.fx.flashMs,
+                  cameraShakeMs: A.fx.shakeMs, attackWindupMs: A.fx.windupMs
+                },
                 diagnostics: diag,
                 note: '本机导出；不含设备标识符，需由测试者手动回传给项目方' },
         bugs: BUGS.slice(),
@@ -532,18 +763,24 @@
     return b;
   }
 
-  var BAR = { folded: true, left: null, top: null, dragging: false };
+  var BAR = { folded: true, left: null, top: null, dragging: false,
+              userMoved: false, pinned: false };
   window.QM_BAR_STATE = function () {
-    return { folded: BAR.folded, left: BAR.left, top: BAR.top, dragging: BAR.dragging };
+    return { folded: BAR.folded, left: BAR.left, top: BAR.top,
+             dragging: BAR.dragging, userMoved: BAR.userMoved, pinned: BAR.pinned };
   };
 
   function buildToolbar() {
     if (document.getElementById('qmOfflineBar')) return;
-    try { BAR.folded = store.get('bar_folded') !== '0'; } catch (e) { BAR.folded = true; }
+    /* offline-0.4：改用版本化 key。上一版把 bar_folded='0' 和 bar_pos 写进了本机，
+       导致新包启动仍是 folded:false / 330×259 / x470 y72，正好盖住 mapGrid 右侧与 miniWrap。
+       v4 首次无值 → 强制默认折叠；位置只在用户**主动拖动过**之后才生效。 */
+    try { BAR.folded = store.get('bar_folded_v4') !== '0'; } catch (e) { BAR.folded = true; }
     var saved = null;
-    try { saved = JSON.parse(store.get('bar_pos') || 'null'); } catch (e) { }
+    try { saved = JSON.parse(store.get('bar_pos_v4') || 'null'); } catch (e) { }
     if (saved && isFinite(saved.left) && isFinite(saved.top)) {
       BAR.left = saved.left; BAR.top = saved.top;
+      BAR.userMoved = true; BAR.pinned = true;
     }
 
     var bar = el('div', '');
@@ -553,7 +790,7 @@
     var head = el('div', '');
     head.className = 'qm-bar-head';
     head.id = 'qmBarHead';
-    var title = el('span', '', '蛊仙传 · 单机公测 offline-0.3');
+    var title = el('span', '', '蛊仙传 · 单机公测 offline-0.4');
     title.className = 'qm-bar-title';
     var grip = el('span', '', '⠿');
     grip.className = 'qm-bar-grip';
@@ -672,10 +909,21 @@
     function applyFold() {
       bar.classList.toggle('qm-bar-folded', !!BAR.folded);
       fold.textContent = BAR.folded ? '展开 ▸' : '收起 ▾';
-      title.textContent = BAR.folded ? '⚙ 反馈 / Bug' : '蛊仙传 · 单机公测 offline-0.3';
+      title.textContent = BAR.folded ? '⚙ 反馈 / Bug' : '蛊仙传 · 单机公测 offline-0.4';
       fold.title = BAR.folded ? '展开反馈面板' : '收起反馈面板';
-      try { store.set('bar_folded', BAR.folded ? '1' : '0'); } catch (e) { }
-      clampBar();
+      try { store.set('bar_folded_v4', BAR.folded ? '1' : '0'); } catch (e) { }
+      if (BAR.folded && !BAR.userMoved) {
+        /* 默认（含旧包残留展开状态）：贴右下小胶囊，绝不落在 x470 y72 */
+        bar.classList.remove('qm-bar-pinned');
+        BAR.pinned = false;
+        bar.style.left = ''; bar.style.top = '';
+        bar.style.right = ''; bar.style.bottom = '';
+      } else if (BAR.userMoved) {
+        /* 用户主动拖过：折叠/展开都保持其位置，不再被 CSS 拉回贴边 */
+        BAR.pinned = true;
+        bar.classList.add('qm-bar-pinned');
+        clampBar();
+      }
     }
     fold.addEventListener('click', function (e) {
       e.stopPropagation(); e.preventDefault();
@@ -701,7 +949,7 @@
       } catch (e) { }
     }
     function savePos() {
-      try { store.set('bar_pos', JSON.stringify({ left: BAR.left, top: BAR.top })); } catch (e) { }
+      try { store.set('bar_pos_v4', JSON.stringify({ left: BAR.left, top: BAR.top })); } catch (e) { }
     }
     var startX = 0, startY = 0, startL = 0, startT = 0;
     function onDown(e) {
@@ -723,12 +971,15 @@
       if (!pt || !isFinite(pt.clientX)) return;
       BAR.left = startL + (pt.clientX - startX);
       BAR.top = startT + (pt.clientY - startY);
+      BAR.pinned = true;
+      bar.classList.add('qm-bar-pinned');
       clampBar();
       if (e.preventDefault) e.preventDefault();
     }
     function onUp() {
       if (!BAR.dragging) return;
       BAR.dragging = false;
+      BAR.userMoved = true;             // 只有主动拖过，展开时才使用自定义位置
       head.classList.remove('qm-dragging');
       savePos();
     }
@@ -746,7 +997,7 @@
     window.addEventListener('mouseup', onUp);
     window.addEventListener('resize', clampBar);
 
-    if (BAR.left != null) clampBar();
+    if (BAR.userMoved && !BAR.folded) clampBar();
     applyFold();
   }
 

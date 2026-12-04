@@ -74,7 +74,7 @@ for label, needle in [
 ]:
     ck(label, needle in j)
 
-print("=== 2b) offline-0.3 修复项（地图 / 界面 / 诊断 / 面板） ===")
+print("=== 2b) offline-0.3 基线（地图 / 界面 / 诊断 / 面板） ===")
 shim = (ROOT / "app/src/main/assets/offline-shim.js").read_text(encoding="utf-8")
 head_scripts = re.findall(r"<script[^>]*>", h.split("</head>")[0])
 ck("qmEarlyDiag 是 head 第一个 script",
@@ -98,11 +98,51 @@ ck("已删 id 有本地 stub 容器", all(('id="%s"' % k) in h for k in
 ck("反馈面板默认收缩 / 可拖动 / 位置记忆",
    all(k in shim for k in ("qm-bar-folded", "qm-bar-head", "pointerdown", "bar_pos", "applyFold")))
 ck("工具条 CSS 已注入", '<style id="qmBarCss">' in h)
-ck("版本 offline-0.3 / 20",
-   "QM_APP_VERSION_NAME=offline-0.3" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
-   "QM_APP_VERSION_CODE=20" in (ROOT / "gradle.properties").read_text(encoding="utf-8"))
+ck("版本 offline-0.4 / 21",
+   "QM_APP_VERSION_NAME=offline-0.4" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
+   "QM_APP_VERSION_CODE=21" in (ROOT / "gradle.properties").read_text(encoding="utf-8"))
 wf_file = ROOT / ".github/workflows/offline-apk.yml"
 ck("CI 仍执行仓库自检（零联网终验未改）",
+   wf_file.exists() and "tools/verify_gu_art.py" in wf_file.read_text(encoding="utf-8"))
+
+print("=== 2c) offline-0.4 逐格动画 / 布局 / 诊断三项 ===")
+ck("QM_ANIM 补间引擎存在（rAF 驱动）",
+   all(k in shim for k in ("QM_ANIM", "requestAnimationFrame", "cancelAnimationFrame",
+                           "cancelWindows", "runWindow")))
+ck("move_path 走逐格路径（Bresenham，不跨 9 格）",
+   "function gridPath(r0, c0, r1, c1)" in shim and "pathPassable" in shim and
+   "A.path.length - 1" in shim)
+ck("每帧重算 viewport 并真正调 render()",
+   "E.viewportOf(r, c)" in shim and
+   shim.count("renderFrame(0);") >= 3 and "applyPos(Math.round(fr)" in shim)
+ck("动画只在窗口内跑、空闲停帧",
+   "A.running = false" in shim and "cancelWindows()" in shim and
+   "A.hidden" in shim and "visibilitychange" in shim)
+ck("隐私未同意不启动动画",
+   "A.privacyOk = true" in shim and "!A.privacyOk || A.hidden" in shim)
+ck("hitFlashMs / cameraShakeMs / attackWindupMs 被逐帧消费",
+   all(k in shim for k in ("fxFlash(", "fxShake(", "fxWindup(",
+                           "--qm-flash-ms", "--qm-shake-ms", "+T.attackWindupMs")))
+ck("Bug 报告带 animFrames / posFrom / posTo / frameIntervalMs",
+   all(k in shim for k in ("animFrames: L.animFrames", "posFrom: L.posFrom",
+                           "posTo: L.posTo", "frameIntervalMs: L.frameIntervalMs",
+                           "frameIntervalsMs: L.frameIntervalsMs", "animHistory: A.history.slice()")))
+ck("QM_DIAG 带 anim 快照",
+   "anim: D.anim()" in shim and "anim: function ()" in shim)
+ck("工具条强制默认折叠（版本化 key + 折叠态贴边）",
+   all(k in shim for k in ("bar_folded_v4", "bar_pos_v4", "BAR.userMoved")) and
+   "#qmOfflineBar.qm-bar-folded" in h and "left:auto !important" in h)
+ck("图鉴卡片兜底 CSS 已注入、lazy 已移除",
+   '<style id="qmAnimCss">' in h and "grid-auto-rows:minmax(126px,auto)" in h and
+   'loading="lazy"' not in h and "离线图鉴 · 共" in h)
+ck("mapGrid 铺满可用宽度",
+   "minmax(128px,15%) minmax(0,1fr) minmax(140px,17%) !important" in h)
+ck("bmCanvas 显示时按容器重算尺寸",
+   all(k in h for k in ("function bigCanvasSize()", "function resizeBigCanvas()",
+                        "MM.canvasW", "MM.canvasH")) and
+   "window.addEventListener('resize',()=>{if(MM.big){resizeBigCanvas();drawBig();}})" in h)
+ck("native Java / workflow 未被改动（动画由 JS rAF 驱动）",
+   "QM_ANIM" not in MAIN.read_text(encoding="utf-8") and
    wf_file.exists() and "tools/verify_gu_art.py" in wf_file.read_text(encoding="utf-8"))
 
 print("=== 3) 零联网 / 零权限 / 零依赖 ===")
