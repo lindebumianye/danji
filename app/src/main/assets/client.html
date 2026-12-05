@@ -47,6 +47,8 @@
 </script>
 <!-- 阶段1c：客户端与本地共用同一份引擎口径；版本戳防浏览器缓存旧代码 -->
 <script src="engine.js"></script>
+<!-- offline-0.9：联机初始档静态常量表（纯数据，排在 shim 之前） -->
+<script src="initial_stats.js"></script>
 <!-- 离线自测旁路：排在 engine.js 之后（要用 ENGINE.viewportOf 出真实地块）、
      所有业务脚本之前（send() 的本地实现在它里面定义）。
      纯离线包专用：提供本地意图分发、本地快照与存档，不创建任何网络连接 -->
@@ -7920,7 +7922,7 @@ window.QM3K_INFO=function(){
       pick=document.getElementById('jdpMask'),
       avail=window.qm3kAvailableRecipes?window.qm3kAvailableRecipes():[];
   return {
-    ready:1, build:window.QM_BUILD_ID||'',
+    ready:1, build:'offline-local',
     codexKind:on?(on.getAttribute('data-k')||''):'',
     searchBox:!!q,
     searchPlaceholder:q?(q.getAttribute('placeholder')||''):'',

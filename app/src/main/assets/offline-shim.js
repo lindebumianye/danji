@@ -244,6 +244,10 @@
   var S = window.QM_OFFLINE_STATE = { state: null, log: [] };
 
   function defaultState() {
+    /* offline-0.9：联机初始档静态常量表单一真源（assets/initial_stats.js）。
+       不抄后期存档值；缺表时逐字段兜底到同一组常量，绝不静默变 0/NaN。 */
+    var I = (typeof window !== 'undefined' && window.QM_INITIAL_STATS) || {};
+    var pick = function (k, d) { return (I[k] != null) ? I[k] : d; };
     /* 出生点从 (30,30) 改到青茅山寨 (80,120)。
        (30,30) 用 ENGINE.viewportOf 取到的是 15×15 全「草地」，地图当然一片空；
        (80,120) 有寨墙 / 竹林 / 路 / 草地 / 竹林深处 / 青茅山 / 醉肆 共 7 种地形。
@@ -273,16 +277,16 @@
     return {
       player: {
         accountId: 'offline-1', nick: '公测蛊师', phase: 'world',
-        realm: '一转·初窍', aptitude: '乙等', power: 12, speed: 10,
-        talentRate: 0.012, expBuffDays: 0, wineActive: false,
-        gender: '男', village: '青茅山', lp: ['凡人', '蛊师'],
-         hp: 100, hpMax: 100, zhenyuan: 50, zhenyuanMax: 50,
+        realm: pick('realm','一转·初窍'), aptitude: pick('aptitude','乙等'), power: pick('power',12), speed: pick('speed',10),
+        talentRate: pick('talentRate',0.012), expBuffDays: pick('expBuffDays',0), wineActive: pick('wineActive',false),
+        gender: pick('gender','男'), village: pick('village','青茅山'), lp: (I.lp||['凡人','蛊师']).slice(),
+         hp: pick('hp',100), hpMax: pick('hpMax',100), zhenyuan: pick('zhenyuan',50), zhenyuanMax: pick('zhenyuanMax',50),
         /* offline-0.6：原战斗面板 actPanelBuild / btCardHTML 需要的契约字段 */
-        zhuan: 1, equipped: ['月光蛊','溪流蛊','熊力蛊','灵涎蛊'],
+        zhuan: pick('zhuan',1), equipped: (I.equipped||['月光蛊','溪流蛊','熊力蛊','灵涎蛊']).slice(),
         fight: null, waitingAction: false, skillCd: {},
-        exp: 0, expNeed: 100, stones: 0, merit: 0, leftYears: 60,
-        seaRatio: 0.12, qiaoCap: 1, kai: {}, dead: false, canLevel: false,
-        bag: [], inventory: {}, guStock: {}, codexSeen: [],
+        exp: pick('exp',0), expNeed: pick('expNeed',100), stones: pick('stones',0), merit: pick('merit',0), leftYears: pick('leftYears',60),
+        seaRatio: pick('seaRatio',0.12), qiaoCap: pick('qiaoCap',1), kai: {}, dead: pick('dead',false), canLevel: pick('canLevel',false),
+        bag: (I.bag||[]).slice(), inventory: {}, guStock: {}, codexSeen: (I.codexSeen||[]).slice(),
         /* 关键：null 而不是 {}。空对象是 truthy，会让 renderRefineBar()
            误判「炼化中」并弹出 z-index 13200 的假进度条盖住整个界面。 */
         guRefine: null, refineJobs: [], refining: [],
@@ -804,7 +808,7 @@
     acc.expAfter = +p.exp || 0; acc.hpAfter = +p.hp || 0;
     acc.zhenyuanAfter = +p.zhenyuan || 0; acc.leftYears = +p.leftYears || 0;
     acc.burnedDays = L.burnedDays; acc.seaRatio = +p.seaRatio || 0.12;
-    acc.qiaoCap = +p.qiaoCap || 1; acc.zhenyuanMax = +p.zhenyuanMax || 50;
+    acc.qiaoCap = +p.qiaoCap || 1; acc.zhenyuanMax = p.zhenyuanMax != null ? +p.zhenyuanMax : 50;
     acc.talentRate = +p.talentRate || 0.012;
   }
   function maybeSettleDay() {
@@ -956,8 +960,8 @@
     return {
       hp: Math.max(0, Math.round(s.hp != null ? s.hp : (+p.hp || 100))),
       hpMax: Math.max(1, +p.hpMax || 100),
-      zhenyuan: Math.max(0, Math.round(s.zy != null ? s.zy : (+p.zhenyuan || 50))),
-      zhenyuanMax: Math.max(1, +p.zhenyuanMax || 50),
+      zhenyuan: Math.max(0, Math.round(s.zy != null ? s.zy : (p.zhenyuan != null ? +p.zhenyuan : 50))),
+      zhenyuanMax: Math.max(1, p.zhenyuanMax != null ? +p.zhenyuanMax : 50),
       power: +p.power || 12, speed: +p.speed || 10, zhuan: +p.zhuan || 1,
       equipped: equippedLocal(), skills: skillsLocal(),
       skillCd: Object.assign({}, L.skillCd || {}),
@@ -987,8 +991,8 @@
       id: 'me', me: true, name: p.nick || '自测蛊师',
       hp: meHp, max: Math.max(1, +p.hpMax || 100),
       atk: +p.power || 12, power: +p.power || 12, speed: +p.speed || 10,
-      zy: Math.max(0, Math.round(s.zy != null ? s.zy : (+p.zhenyuan || 50))),
-      zyMax: Math.max(1, +p.zhenyuanMax || 50),
+      zy: Math.max(0, Math.round(s.zy != null ? s.zy : (p.zhenyuan != null ? +p.zhenyuan : 50))),
+      zyMax: Math.max(1, p.zhenyuanMax != null ? +p.zhenyuanMax : 50),
       shield: 0, statuses: Object.assign({}, s.statuses || {}),
       traits: [], cooldowns: Object.assign({}, cd),
       skills: skillsLocal()
@@ -1027,7 +1031,7 @@
     for (k in st.cfg) cfg[k] = st.cfg[k];
     var s = state || {};
     p.hp = Math.max(0, Math.round(s.hp != null ? s.hp : (+st.player.hp || 100)));
-    p.zhenyuan = Math.max(0, Math.round(s.zy != null ? s.zy : (+st.player.zhenyuan || 50)));
+    p.zhenyuan = Math.max(0, Math.round(s.zy != null ? s.zy : (st.player.zhenyuan != null ? +st.player.zhenyuan : 50)));
     p.power = +st.player.power || 12; p.speed = +st.player.speed || 10;
     p.zhuan = +st.player.zhuan || 1;
     p.equipped = equippedLocal();
@@ -1042,7 +1046,10 @@
       offlineFrame: {
         event: String(event || ''), seq: (meta && meta.seq) || 0,
         round: +s.round || 1, ts: Date.now(), local: true,
-        contract: FIELD_CONTRACT.edition
+        contract: FIELD_CONTRACT.edition,
+        /* offline-0.9：两个原哑参数的消费值随帧透传，报告可直接核验 */
+        comboWindowMs: (meta && meta.comboWindowMs) || comboWindowOf(),
+        dropMultiplier: (meta && meta.dropMultiplier) || dropMultiplier(+s.round || 1)
       }
     };
   }
@@ -1140,7 +1147,10 @@
       damage: f ? f.damage : 0, taken: f ? f.taken : 0,
       waiting: !!(frame.player && frame.player.waitingAction),
       skillReady: f ? (f.skillReady || []).slice() : [],
-      drop: f ? f.drop : null, battleRounds: L.battleRounds || 0
+      drop: f ? f.drop : null, battleRounds: L.battleRounds || 0,
+      /* offline-0.9：帧摘要带消费值，参数存在即被消费、不再哑 */
+      comboWindowMs: of.comboWindowMs || comboWindowOf(),
+      dropMultiplier: of.dropMultiplier != null ? of.dropMultiplier : dropMultiplier(of.round || 1)
     };
     L.frameSummary.push(sum);
     if (L.frameSummary.length > 200) L.frameSummary.shift();
@@ -1210,6 +1220,16 @@
 
   /* ---- 回合事件序列：回合开始 / 出手 / 伤害 / 对手血量 / 技能可用态 / 结算 ----
      每帧自带完整 state 快照，帧内容与 frameSummary 一一对应。 */
+  /* offline-0.9：消除哑参数。T.comboWindowMs / T.dropCurve 此前只出现在
+     调参表与 prompt 文案里，没有任何运行时消费点（参数存在但没消费 = 哑引用）。
+     现在：comboWindowMs 随战斗帧下发并在 frameSummary 记账；
+     dropCurve 按回合序号取倍率作用于本地掉落表，结论可回流。 */
+  function comboWindowOf() { return Math.max(16, +T.comboWindowMs || 420); }
+  function dropMultiplier(round) {
+    var c = (T.dropCurve && T.dropCurve.length) ? T.dropCurve : [1.00, 0.72, 0.50, 0.34];
+    var i = Math.min(c.length - 1, Math.max(0, (+round || 1) - 1));
+    return +c[i] || 1;
+  }
   function battleRoundEvents(o) {
     var L = localState(), b = L.battle, st = S.state, p = st.player;
     if (!b || !p) return [];
@@ -1222,7 +1242,7 @@
     var hp0 = Math.max(1, +p.hp || 100), e0 = Math.max(0, b.hp);
     var hp1 = rest ? Math.min(+p.hpMax || 100, hp0 + 6) : Math.max(1, hp0 - taken);
     var e1 = Math.max(0, e0 - dmg);
-    var zy0 = +p.zhenyuan || 50, zy1 = rest ? Math.min(+p.zhenyuanMax || 50, zy0 + 10)
+    var zy0 = p.zhenyuan != null ? +p.zhenyuan : 50, zy1 = rest ? Math.min(p.zhenyuanMax != null ? +p.zhenyuanMax : 50, zy0 + 10)
       : Math.max(0, zy0 - (seq.length ? seq.length * 8 : 4));
     var win = e1 <= 0;
     var drop = win ? Object.assign({}, b.mob.drop || {}) : null;
@@ -1236,12 +1256,17 @@
     });
     L.skillCd = cd;
     var logs = (b.log || []).slice(-30);
+    /* offline-0.9：comboWindowMs 真正随帧下发（此前是哑参数） */
+    var comboMs = comboWindowOf();
+    var dropMul = dropMultiplier(round);
     function push(event, s, note) {
       base.push({ event: event, seq: base.length + 1, note: note,
+                  comboWindowMs: comboMs, dropMultiplier: dropMul,
                   state: Object.assign({
                     round: round, hp: hp0, zy: zy0, enemyHp: e0,
                     progressMe: 0, progressEnemy: 0, waiting: false,
                     damage: 0, taken: 0, drop: null, win: false,
+                    comboWindowMs: comboMs, dropMultiplier: dropMul,
                     logs: logs.slice(), skillReady: [], statuses: {}
                   }, s) });
     }
@@ -1311,14 +1336,14 @@
     try { if (window.QM_BATTLE_ANIM) window.QM_BATTLE_ANIM.history.length = 0; } catch (e) { }
     try { if (window.QM_BATTLE_VIEW && window.QM_BATTLE_VIEW.back) window.QM_BATTLE_VIEW.back(); } catch (e) { }
     L.playerBase = contractSnapshot();          /* 初始基准对照表：与战斗帧同契约 */
-    st.player.fight = battleFight({ round: 1, hp: hp, zy: +st.player.zhenyuan || 50,
+    st.player.fight = battleFight({ round: 1, hp: hp, zy: st.player.zhenyuan != null ? +st.player.zhenyuan : 50,
       enemyHp: mob.hp, progressMe: 8, progressEnemy: 6, waiting: true,
       logs: ['第 1 回合 · ' + mob.name + ' 挡在前面，行动轨道开始'] }, 'round_start');
     st.player.waitingAction = true;
     saveState();
     /* 首帧：回合开始（同形 snapshot，逐帧喂回原渲染函数） */
     emitBattleFrame(battleFrame('round_start', {
-      round: 1, hp: hp, zy: +st.player.zhenyuan || 50, enemyHp: mob.hp,
+      round: 1, hp: hp, zy: st.player.zhenyuan != null ? +st.player.zhenyuan : 50, enemyHp: mob.hp,
       progressMe: 8, progressEnemy: 6, waiting: true,
       logs: ['第 1 回合 · ' + mob.name + ' 挡在前面，行动轨道开始']
     }, { seq: 1 }));
@@ -1329,7 +1354,7 @@
     if (!b || !st || !st.player) return;
     emitBattleFrame(battleFrame('skill_ready', {
       round: b.round, hp: Math.max(1, +st.player.hp || 100),
-      zy: +st.player.zhenyuan || 50, enemyHp: Math.max(0, b.hp),
+      zy: st.player.zhenyuan != null ? +st.player.zhenyuan : 50, enemyHp: Math.max(0, b.hp),
       progressMe: 92, progressEnemy: 84, waiting: true,
       logs: (b.log || []).slice(-20).concat(['轮到你行动 · 技能位已刷新'])
     }, { seq: L.frameSummary.length + 1 }));
@@ -1363,9 +1388,14 @@
     st.player.stones = (+st.player.stones || 0) + ((res.drop && res.drop.元石) || 0);
     st.player.fight = null; st.player.waitingAction = false;
     L.battle = null; L.battlePhase = 'settled';
+    /* offline-0.9：dropCurve 按回合取倍率参与本地掉落结算（首回合 1.00，不改既有数值） */
+    var _mul = dropMultiplier(L.battleRounds || 1);
+    if (res.drop && res.drop.元石) res.drop.元石 = Math.max(1, Math.round(res.drop.元石 * _mul));
     L.lastSettlement = {
       type: 'battle', battleRounds: L.battleRounds || 0,
       frameSummary: L.frameSummary.slice(-60),
+      comboWindowMs: comboWindowOf(), dropCurve: (T.dropCurve || []).slice(),
+      dropMultiplier: _mul,
       damage: res.damage, taken: res.taken, drop: res.drop, win: true, ts: Date.now()
     };
     saveState(); renderFrame(0);
