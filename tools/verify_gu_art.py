@@ -76,6 +76,8 @@ for label, needle in [
 
 print("=== 2b) offline-0.3 基线（地图 / 界面 / 诊断 / 面板） ===")
 shim = (ROOT / "app/src/main/assets/offline-shim.js").read_text(encoding="utf-8")
+engine = (ROOT / "app/src/main/assets/engine.js").read_text(encoding="utf-8")
+wf = (ROOT / ".github/workflows/offline-apk.yml").read_text(encoding="utf-8")
 head_scripts = re.findall(r"<script[^>]*>", h.split("</head>")[0])
 ck("qmEarlyDiag 是 head 第一个 script",
    bool(head_scripts) and "qmEarlyDiag" in head_scripts[0])
@@ -239,13 +241,20 @@ ck("0.7 节奏窗口：逐格 150ms / 每回合 1400ms / rAF / 空闲停帧，�
    "+T.battleRoundMs || 1400" in shim and "BA.battleRoundMs = duration" in shim and
    "BA.history.push(BA.last)" in shim and
    "独立 BATTLE_ANIM，不写 A.history" in shim)
-ck("0.7 战斗层特效：前摇 / 飘字 / 命中闪 / 镜头抖 / 残血爆发 逐项 bool 记账",
+# 0.8 起特效类名改挂敌/我卡区（qm-fx-*），不再挂整屏 #fightCard.qm-battle-*；
+# 这里不删检查，只把过期的类名断言升级成新锚点口径，并补一条越界约束核验。
+ck("0.7/0.8 战斗层特效：前摇 / 飘字 / 命中闪 / 镜头抖 / 残血爆发 逐项 bool 记账",
    "function fxConsumedFresh()" in shim and "function consumeBattleFx(" in shim and
    "function battleFloatText(" in shim and
    all(("F.%s = true" % k) in shim for k in
        ("windup","floatText","hitFlash","cameraShake","lowHpBurst")) and
-   "qm-battle-windup" in shim and "qm-battle-lowhp" in shim and
+   "qm-fx-windup" in shim and "qm-fx-lowhp" in shim and
    "A.fx.windupMs = wms" in shim)
+ck("0.8 特效锚点绑定敌/我卡区、飘字不越界到日志区",
+   "function fxAnchor(rowId)" in shim and "fxAnchor('btEnemyRow')" in shim and
+   "fxAnchor('btAllyRow')" in shim and "vw * 0.55" in shim and
+   "qm08Flash" in h and "qm08Shake" in h and "qm08LowHp" in h and
+   "#btEnemyRow.qm-fx-flash" in h and "animation:none !important" in h)
 ck("0.7 Bug 报告补 battleRoundMs / floatTextMs / fxConsumed / 可接数分开报",
    "battleRoundMs: (window.QM_BATTLE_ANIM" in shim and
    "floatTextMs: +T.floatTextMs || 1100" in shim and
@@ -306,6 +315,47 @@ _shim_code = re.sub(r'//[^\n]*', '', _shim_code)
 ck("红线：无 sock / qm012Net / hello 战斗帧 / 地址请求（按代码而非注释核验）",
    not any(k in _shim_code for k in
            ('new WebSocket','XMLHttpRequest','fetch(','hello_ack','net_events','qm012Net(')))
+ck("0.8 战斗页 ①②③：删顶部绿框、左上槽位重排、提示行单行带长按提示",
+   "阈值 100 · 溢出继承" not in h and "id=\"btFoePower\"" in h and
+   "bt-act-title" in h and "bt-longpress" in h and "（长按查看详情）" in h and
+   "qm08Css" in h and "grid-template-rows:auto minmax(0,1fr) auto" in h and
+   "bt-act-text" in h)
+ck("0.8 交互口径修正：单击选中 / 长按(≥480ms)看详情，覆盖 0.7 单击即详情",
+   "suppressUntil" in h and "480" in h and "pointerdown" in h and
+   "touchstart" in h and "viewDetail(g.getAttribute('data-gu'))" in h and
+   "整块切成详情界面（事件委托" not in h)
+ck("0.8 主界面 ⑥⑦：字段集收口（删当前寨功绩）、面板每行单行省略",
+   "当前寨功绩 <b>" not in h and "class=\"pf-line\"" in h and
+   "qm-mobile.qm-phase-world #panel .pf-line" in h and
+   "text-overflow:ellipsis" in h and "#qiaoCap" in h)
+ck("0.8 主界面 ⑧⑨：底部收成一条、日期组独立成组、联动规则未删",
+   "id=\"qmDayGroup\"" in h and "height:34px !important" in h and
+   "推进 1 日" in h and "qm-mini-folded" in h and "#chatCard" in h and
+   h.index('id="qm08Css"') > h.index('id="qm07Css"') and "height:34px !important" in h)
+ck("0.8 地图 ⑩⑫：22×16/zoom 未动、格内文字 .tl 单行居中超长省略",
+   "--qm-view-n" in h and "lab.className='tl'" in h and
+   "#mapGrid .tile .tl" in h and "word-break:normal" in h)
+ck("0.8 地块改名 ⑪：engine.js 去掉全部「老千八」，PLACES/DEEP_TILES 同步",
+   "老千八" not in engine and '"寒潭"' in engine and
+   '"寒潭·深处"' in engine and '"寒潭·深处": true' in engine and
+   '"寒潭·深处": "寒潭"' in engine)
+ck("0.8 数值 ⑬：初始档静态常量不变，未抄基准图后期存档数值",
+   "hp: 100, hpMax: 100" in shim and "zhenyuan: 50, zhenyuanMax: 50" in shim and
+   "exp: 0, expNeed: 100" in shim and
+   not re.search(r"(hpMax|expNeed)\s*:\s*(360|650)\b", shim))
+ck("0.8 日结 ⑭⑮：同源 ENGINE 公式 + 写存档 + 导入接续 + 即时 render()",
+   all(("E.%s" % k) in shim for k in
+       ("dailyExpGain","addExp","dailyRecover","canLevel","leftYears","zhenyuanMaxOf")) and
+   "function maybeSettleDay()" in shim and "lastSettledDay" in shim and
+   "case 'day_advance'" in shim and "renderFrame(0);" in shim and
+   "qiaoCap || 0) >= 100" in shim)
+ck("0.8 报告 ⑯：dayBefore/dayAfter/expGainPerDay/daySettlement/type:day",
+   "dayBefore:" in shim and "dayAfter:" in shim and "expGainPerDay:" in shim and
+   "daySettlement:" in shim and "type: 'day'" in shim and
+   "type: 'battle'" in shim and "fieldContract:" in shim)
+ck("0.8 红线：零联网 / workflow 未改 / 自检只加严",
+   "day_advance" not in wf and "INTERNET" not in h and
+   "WebSocket" not in h and "qm012Net" not in h)
 ck("红线：workflow / settings.gradle / Java 仍未被本轮改动",
    wf_file.exists() and "tools/verify_gu_art.py" in wf_file.read_text(encoding="utf-8") and
    "QM_BATTLE" not in MAIN.read_text(encoding="utf-8"))

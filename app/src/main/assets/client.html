@@ -4289,10 +4289,11 @@ html body.qm-phase-kai #kaiScroll{height:110px !important}
 <div id="world">
   <!-- 3d 骨架：时间条是世界第一个 card，横屏时固定到顶部红框位 -->
   <div class="card" style="display:flex;gap:16px;flex-wrap:wrap;align-items:center">
-    <div><span id="clock" style="color:var(--gold);font-size:15px">—</span>
-      <span class="tag" id="moonTag">—</span></div>
+    <!-- offline-0.8：日期组独立成组（含「推进 1 日」本地日结入口），给小地图腾位 -->
+    <div id="qmDayGroup"><span id="clock" style="color:var(--gold);font-size:15px">—</span>
+      <span class="tag" id="moonTag">—</span>
+      <button class="mini" id="fast" type="button">推进 1 日</button></div>
     <div class="kv" id="worldStat" style="flex:1"></div>
-    <button class="mini" id="fast">本地演示时钟</button>
   </div>
 
   <div class="g3">
@@ -4317,12 +4318,13 @@ html body.qm-phase-kai #kaiScroll{height:110px !important}
         <div class="note">点击远处地块<b>自动寻路</b>（本地寻路）；红色=危险，深红=更危险。</div>
       </div>
       <div class="card" id="fightCard" style="display:none">
-        <h2>战 斗 <span class="tag">阈值 100 · 溢出继承</span></h2>
         <div class="kv" id="fightStat"></div>
 <!-- 阶段2f：战斗面板 · 行动轨道 / 单位卡片 / 状态词条 / 战斗日志 / 飘字 -->
         <div id="btStage" class="bt-stage bt-hide">
           <div class="bt-turnbar">
-            <div class="bt-round"><span class="n" id="btRound">1</span><span class="c">次行动</span></div>
+            <!-- offline-0.8：顶部绿框删除后，左上槽位用空出的位置重排；
+               「N 次行动 / 敌力 X」完整可见、不裁切、不留突兀孤框 -->
+          <div class="bt-round"><span class="n" id="btRound">1</span><span class="c">次行动</span><span class="foe">敌力 <b id="btFoePower">—</b></span></div>
             <div class="bt-timeline"><div class="bt-line"></div><div class="bt-track" id="btTrack"></div></div>
           </div>
           <div class="bt-mid">
@@ -4525,15 +4527,19 @@ function render(){
   if(_pfNick)_pfNick.textContent=me.nick||'玩家';
   if(_pfId)_pfId.innerHTML=`<b>${me.gender}</b> · 天外之魔 · <b>${me.village}</b>（${lp}）`;
   const _pfBuff=`天赋日增 <b>${(me.talentRate*100).toFixed(1)}%</b> · 元石加成 <b>${me.expBuffDays>0?me.expBuffDays.toFixed(1)+'天':'无'}</b>`;
+  /* offline-0.8：字段集严格按联机版基准图收口；删掉「当前寨功绩」重复字段
+     （它曾溢出到地图上）。每行独立 .pf-line，单行省略、不跨容器绘制。
+     初始数值仍取默认档静态常量，不抄基准图那个第58年后期存档的 360/360、650/650。 */
   $('#panel').innerHTML=
-    `天赋 <em>${me.aptitude||'—'}</em>　境界 <b>${me.realm}</b><br>`+
-    `力量 <b>${me.power}</b>　速度 <b>${me.speed}</b>${me.wineActive?' <span style="color:var(--green)">青竹酒生效</span>':''}<br>`+
-    `<div class="pf-row"><span>经验 <b>${Math.floor(me.exp)}/${Math.round(me.expNeed)}</b></span><span class="pf-buff">${_pfBuff}</span></div>`+
+    `<div class="pf-line">天赋 <em>${me.aptitude||'—'}</em>　境界 <b>${me.realm}</b></div>`+
+    `<div class="pf-line">力量 <b>${me.power}</b>　速度 <b>${me.speed}</b>${me.wineActive?' <span style="color:var(--green)">青竹酒生效</span>':''}</div>`+
+    `<div class="pf-line pf-exp"><span>经验 <b>${Math.floor(me.exp)}/${Math.round(me.expNeed)}</b></span><span class="pf-buff">${_pfBuff}</span></div>`+
     `<div class="bar exp"><i style="width:${Math.min(100,me.exp/me.expNeed*100)}%"></i></div>`+
-    `气血 <b>${Math.round(me.hp)}/${me.hpMax}</b><div class="bar hp"><i style="width:${Math.min(100,me.hp/me.hpMax*100)}%"></i></div>`+
-    `真元 <b>${me.zhenyuan}/${me.zhenyuanMax}</b> · 空窍 ${me.qiaoCap}<br>`+
-    `元石 <b>${me.stones}</b>　本寨功绩 <b>${me.merit}</b>　当前寨功绩 <b>${world?world.currentMerit??me.merit:me.merit}</b><br>`+
-    `蛊虫袋 <b>${me.bag.length}</b> · 图鉴 <b>${me.codexSeen.length}</b> · 剩余寿元 <b>${me.leftYears}</b> 年<br>`;
+    `<div class="pf-line">气血 <b>${Math.round(me.hp)}/${me.hpMax}</b></div>`+
+    `<div class="bar hp"><i style="width:${Math.min(100,me.hp/me.hpMax*100)}%"></i></div>`+
+    `<div class="pf-line">真元 <b>${me.zhenyuan}/${me.zhenyuanMax}</b> · 空窍 ${me.qiaoCap}</div>`+
+    `<div class="pf-line">元石 <b>${me.stones}</b>　本寨功绩 <b>${me.merit}</b></div>`+
+    `<div class="pf-line">蛊虫袋 <b>${me.bag.length}</b> · 图鉴 <b>${me.codexSeen.length}</b> · 剩余寿元 <b>${me.leftYears}</b> 年</div>`;
   $('#qiaoSea').style.height=(me.seaRatio*100).toFixed(2)+'%';
   $('#qiaoCap').textContent='元海 '+(me.seaRatio*100).toFixed(1)+'%';
   const bl=$('#btnLevel');if(bl){bl.disabled=!me.canLevel;
@@ -4604,7 +4610,13 @@ function renderMap(){
     const ev=(me.task&&me.task.event&&!me.task.event.done)?me.task.event:null;
     const onEv=!!(ev&&r===ev.r&&c===ev.c);
     if(onEv)cl+=' task-event';
-    d.className=cl;d.textContent=onEv?'◆':(t||'·');
+    d.className=cl;
+    /* offline-0.8：格内文字统一包一层 .tl，单行居中、超长省略；
+       地名来自同一套 E.WORLD 字段（engine.js 已统一去掉「老千八」后缀），
+       小地图 / 地块信息条 / 图鉴都读它，不各写一份。 */
+    const lab=document.createElement('span');lab.className='tl';
+    lab.textContent=onEv?'◆':(t||'·');
+    d.textContent='';d.appendChild(lab);
     d.title='r'+r+'c'+c+' '+(t||'空白')+(onEv?' ｜ 委托事件：'+me.task.name+'（打赢即完成）':'');
     const wadeOK=!!(t===E.WORLD.WADE&&E&&E.canWade&&E.canWade(me,r,c));
     if(t&&E&&E.passableWorldFor&&(E.passableWorldFor(me,r,c,wadeOK)||t===E.WORLD.WADE&&wadeOK))
@@ -5231,7 +5243,9 @@ function actRound(mode,waiting){
 }
 function actPanelBuild(mode,round,opt){
   const a=$('#actPanel');a.setAttribute('data-act',mode+':'+round);
-  a.innerHTML='<div class="lb">'+opt.title+'</div><div id="guBtns"></div>'+
+  /* offline-0.8：提示行原内容不变，追加「(长按查看详情)」；字体变小、必须单行 */
+  a.innerHTML='<div class="lb bt-act-title"><span class="bt-act-text">'+opt.title+
+    '</span><span class="bt-longpress">（长按查看详情）</span></div><div id="guBtns"></div>'+
     '<div id="seq" class="lb bt-seq" style="margin:5px 0"></div>'+
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+
     '<label style="font-size:11px"><input type="checkbox" id="atk"> 普攻</label>'+
@@ -5395,7 +5409,8 @@ function showDeath(){
     '<button class="btn" id="dYes" style="margin-top:11px">转 世</button>');
   $('#dYes').onclick=()=>{send({type:'rebirth',confirm:true});closeModal();};
 }
-$('#fast').onclick=()=>toast('离线演示时钟，本包随意快进');
+/* offline-0.8：推进 1 游戏日 → QM_OFFLINE.intent() 本地日结，零服务端帧 */
+$('#fast').onclick=()=>send({type:'day_advance',days:1});
 
 // ==================== 阶段2c：小地图 / 放大全图 / 迷雾 / 标记 ====================
 const MM={zoom:10,ox:0,oy:0,drag:false,lastX:0,lastY:0,moved:false,markMode:false,big:false,inited:false};
@@ -5887,6 +5902,8 @@ function renderBattleStage(){
   S.units=us;
   var tr=$('#btTrack');if(tr)tr.innerHTML=btTrackHTML(us,pr,cur);
   var rn=$('#btRound');if(rn)rn.textContent=Math.max(1,Number(S.act)||1);
+  /* offline-0.8：敌力取对手卡 power，缺省给 —，不显示 NaN/undefined */
+  var fp=$('#btFoePower');if(fp)fp.textContent=(us[1]&&isFinite(+us[1].power))?Math.round(+us[1].power):'—';
   var ctx={zy:me.zhenyuan,zyMax:me.zhenyuanMax,power:me.power,spar:spar,progress:pr};S.ctx=ctx;
   var er=$('#btEnemyRow'),ar=$('#btAllyRow');
   if(er)er.innerHTML=us.filter(function(u){return !btAlly(u);}).map(function(u){return btCardHTML(u,true,ctx,cur);}).join('');
@@ -8476,14 +8493,18 @@ html body .b3l-btn-done{opacity:.6 !important;cursor:default !important}
     show('rest',h);
   }
   function viewDetail(name){
-    GU=name;var E=window.ENGINE||{},sk=(E.GU_SKILLS||{})[name]||{},rank=1;
-    try{if(E.guRankOf)rank=E.guRankOf(name)||1;}catch(e){}
+    GU=name;
+    var isKm=/^km:/.test(name), key=isKm?String(name).slice(3):name;
+    var E=window.ENGINE||{},sk=(E.GU_SKILLS||{})[key]||{},rank=1;
+    try{if(!isKm&&E.guRankOf)rank=E.guRankOf(key)||1;}catch(e){}
     var desc='';
-    try{if(typeof window.btGuDesc==='function')desc=window.btGuDesc(name,sk);}catch(e){}
-    var h='<div class="vhead">蛊 虫 详 情 · '+esc(name)+'</div>'+
-      '<div class="vrow">转数 <b>'+esc(rank)+' 转</b>　真元消耗 <b>'+esc(sk.真元||0)+'</b>　冷却 <b>'+esc(sk.冷却||0)+'</b> 回合</div>'+
-      '<div class="vrow">词条：'+esc((sk.词条||[]).join('、')||'（无）')+'</div>'+
-      '<div class="vrow">'+esc(desc|| (sk.效果原文||'本蛊暂无更多描述'))+'</div>'+
+    try{if(!isKm&&typeof window.btGuDesc==='function')desc=window.btGuDesc(key,sk);}catch(e){}
+    var h='<div class="vhead">'+(isKm?'杀 招 详 情':'蛊 虫 详 情')+' · '+esc(key)+'</div>'+
+      (isKm? '<div class="vrow">杀招数值尚未定稿 · 本地面板占位，不参与结算。</div>'
+           : '<div class="vrow">转数 <b>'+esc(rank)+' 转</b>　真元消耗 <b>'+esc(sk.真元||0)+
+             '</b>　冷却 <b>'+esc(sk.冷却||0)+'</b> 回合</div>'+
+             '<div class="vrow">词条：'+esc((sk.词条||[]).join('、')||'（无）')+'</div>'+
+             '<div class="vrow">'+esc(desc||(sk.效果原文||'本蛊暂无更多描述'))+'</div>')+
       '<button class="mini" id="bvBack">返回战斗页</button>';
     show('detail',h);
   }
@@ -8510,17 +8531,232 @@ html body .b3l-btn-done{opacity:.6 !important;cursor:default !important}
     state:function(){return {view:V,gu:GU,alt:!!(left()&&left().classList.contains('qm-view-alt')),
                              pane:!!document.getElementById('qmBattlePane')};}
   };
-  /* 点蛊卡 / 技能 → 整块切成详情界面（事件委托，不覆盖 actPanelBuild 的选中 onclick） */
-  document.addEventListener('click',function(e){
+  /* offline-0.8 交互口径（覆盖 0.7「单击即详情」）：
+     单击 = 选中该蛊（保留 actPanelBuild 原 onclick，进「本次释放」）；
+     长按 ≥480ms = 查看蛊 / 杀招详情（仍是右下同一容器切 pane，不弹第二层窗口）。
+     长按触发后抑制随后那次 click，避免既看详情又误选。Pointer + Touch 双通道。 */
+  var LP={timer:null,suppressUntil:0};
+  function lpClear(){if(LP.timer){clearTimeout(LP.timer);LP.timer=null;}}
+  function lpStart(e){
     if(!document.body||!document.body.classList.contains('qm-battle'))return;
     var g=e.target&&e.target.closest?e.target.closest('.gsk[data-gu]'):null;
     if(!g||!left()||!left().contains(g))return;
-    viewDetail(g.getAttribute('data-gu'));
-  },false);
+    lpClear();
+    LP.timer=setTimeout(function(){
+      LP.timer=null;LP.suppressUntil=Date.now()+900;
+      viewDetail(g.getAttribute('data-gu'));
+    },480);
+  }
+  function lpEnd(){lpClear();}
+  document.addEventListener('pointerdown',lpStart,true);
+  document.addEventListener('pointerup',lpEnd,true);
+  document.addEventListener('pointercancel',lpEnd,true);
+  document.addEventListener('pointerleave',lpEnd,true);
+  document.addEventListener('touchstart',function(e){if(!e.touches||e.touches.length===1)lpStart(e);},true);
+  document.addEventListener('touchend',lpEnd,true);
+  document.addEventListener('touchcancel',lpEnd,true);
+  document.addEventListener('click',function(e){
+    if(Date.now()>LP.suppressUntil)return;   // 普通单击：完全放行原选中逻辑
+    e.stopPropagation();e.preventDefault();LP.suppressUntil=0;
+  },true);
   /* 无常驻循环：离开战斗 / 开新战斗时由 QM_OFFLINE 主动调 back() 复位视图，
      与 0.4「空闲停帧、不常驻耗电」口径一致。 */
 })();
 </script>
+
+
+<!-- ================= offline-0.8：战斗页 / 主界面 UI 收口 =================
+     高优先级 + !important 覆盖历史簇；「小地图收起 → 聊天面板自动扩展」
+     (qm-mini-folded / #chatCard / #miniWrap) 的联动规则一条都不碰。 -->
+<style id="qm08Css">
+/* ===== ① 顶部绿框整块删除后的 grid 重排 =====
+   fightStat 独占 row1 作唯一顶栏；btStage / qm3bRight 上移 row2；按钮行 row3。 */
+html body.qm-battle #fightCard.on{grid-template-rows:auto minmax(0,1fr) auto !important}
+html body.qm-battle #fightCard.on>h2{display:none !important}
+html body.qm-battle #fightCard.on>#fightStat{
+  grid-column:1/-1 !important;grid-row:1 !important;
+  display:flex !important;align-items:center !important;justify-content:flex-end !important;
+  gap:6px !important;padding:3px 8px !important;margin:0 !important;
+  background:#14181b !important;border:1px solid var(--line) !important;border-radius:8px !important;
+  font-size:9px !important;line-height:1.25 !important;
+  white-space:nowrap !important;overflow:hidden !important;text-overflow:ellipsis !important;
+  box-sizing:border-box !important}
+html body.qm-battle #fightCard.on>#btStage{grid-row:2 !important}
+html body.qm-battle #fightCard.on>#qm3bRight{grid-row:2 !important}
+html body.qm-battle #fightCard.on>#fightCardTail{grid-row:3 !important}
+
+/* ===== ② 左上槽位：用空出的位置重排，三行完整可见、风格融洽、不留孤框 ===== */
+html body.qm-battle #btStage .bt-turnbar{
+  background:#14181b !important;border:1px solid var(--line) !important;
+  border-radius:8px 8px 0 0 !important;gap:8px !important;padding:3px 8px !important;
+  height:auto !important;min-height:34px !important}
+html body.qm-battle #btStage .bt-round{
+  flex:0 0 auto !important;width:92px !important;min-width:92px !important;max-width:92px !important;
+  height:auto !important;min-height:30px !important;padding:0 !important;
+  border:0 !important;background:transparent !important;border-radius:0 !important;
+  display:flex !important;flex-direction:row !important;align-items:baseline !important;
+  justify-content:flex-start !important;gap:3px !important;flex-wrap:wrap !important;
+  overflow:visible !important;box-sizing:border-box !important}
+html body.qm-battle #btStage .bt-round .n{
+  font-size:12px !important;line-height:1.15 !important;height:auto !important;
+  max-width:none !important;overflow:visible !important;text-overflow:clip !important}
+html body.qm-battle #btStage .bt-round .c,
+html body.qm-battle #btStage .bt-round .foe{
+  font-size:8px !important;line-height:1.2 !important;letter-spacing:0 !important;
+  max-width:none !important;overflow:visible !important;white-space:nowrap !important;
+  text-overflow:clip !important;height:auto !important;color:var(--dim) !important}
+html body.qm-battle #btStage .bt-round .foe{color:#a8b0a6 !important}
+html body.qm-battle #btStage .bt-round .foe b{color:var(--gold) !important;font-weight:600}
+/* 轨道单位胶囊不再溢出到左上：overflow 收口 */
+html body.qm-battle #btStage .bt-timeline,
+html body.qm-battle #btStage .bt-track{overflow:hidden !important}
+html body.qm-battle #btStage .bt-unit{min-width:0 !important;max-width:86px !important}
+html body.qm-battle #btStage .bt-unit .bt-face,
+html body.qm-battle #btStage .bt-unit .bt-name,
+html body.qm-battle #btStage .bt-unit .bt-spd{
+  white-space:nowrap !important;overflow:hidden !important;text-overflow:ellipsis !important;
+  max-width:100% !important;font-size:8px !important}
+
+/* ===== ③ 提示行：原内容不变 + (长按查看详情)，字体变小、必须单行 ===== */
+html body.qm-battle #actPanel .bt-act-title{
+  display:flex !important;align-items:baseline !important;gap:4px !important;
+  max-width:100% !important;box-sizing:border-box !important;
+  white-space:nowrap !important;overflow:hidden !important;
+  font-size:9px !important;line-height:1.3 !important;color:var(--dim) !important}
+html body.qm-battle #actPanel .bt-act-text{
+  flex:1 1 auto !important;min-width:0 !important;white-space:nowrap !important;
+  overflow:hidden !important;text-overflow:ellipsis !important}
+html body.qm-battle #actPanel .bt-act-text b{font-weight:600 !important;color:#cdd3c4 !important}
+html body.qm-battle #actPanel .bt-longpress{
+  flex:0 0 auto !important;color:var(--gold) !important;font-size:8px !important}
+
+/* ===== ⑤ 特效锚点：绑定到敌/我卡区，不挂整屏、不越界到日志区 =====
+   0.7 的 #fightCard.qm-battle-* 已停用（shim 不再加这些类），这里显式兜底。 */
+html body.qm-battle #fightCard.qm-battle-flash,
+html body.qm-battle #fightCard.qm-battle-shake,
+html body.qm-battle #fightCard.qm-battle-lowhp,
+html body.qm-battle #fightCard.qm-battle-windup{animation:none !important}
+html body.qm-battle #btEnemyRow.qm-fx-flash .bt-card,
+html body.qm-battle #btAllyRow.qm-fx-flash .bt-card{
+  animation:qm08Flash var(--qm-flash-ms,120ms) ease-out 1}
+html body.qm-battle #btEnemyRow.qm-fx-shake,
+html body.qm-battle #btAllyRow.qm-fx-shake{
+  animation:qm08Shake var(--qm-shake-ms,180ms) ease-in-out 1}
+html body.qm-battle #btAllyRow.qm-fx-windup .bt-card{
+  animation:qm08Windup var(--qm-windup-ms,260ms) ease-in-out 1}
+html body.qm-battle #btEnemyRow.qm-fx-lowhp .bt-card{
+  animation:qm08LowHp 620ms ease-in-out 2}
+@keyframes qm08Flash{0%{box-shadow:inset 0 0 0 3px rgba(255,233,168,.9)}
+  100%{box-shadow:inset 0 0 0 0 rgba(255,233,168,0)}}
+@keyframes qm08Shake{0%,100%{transform:translateX(0)}
+  25%{transform:translateX(-2px)}75%{transform:translateX(2px)}}
+@keyframes qm08Windup{0%{filter:brightness(1)}100%{filter:brightness(1.3)}}
+@keyframes qm08LowHp{0%,100%{box-shadow:0 0 0 0 rgba(224,104,95,0)}
+  50%{box-shadow:0 0 12px 2px rgba(224,104,95,.7)}}
+html body.qm-battle .bt-float{
+  z-index:900 !important;pointer-events:none !important;
+  animation-duration:var(--qm-float-ms,1100ms) !important;
+  max-width:120px !important;white-space:nowrap !important;
+  overflow:hidden !important;text-overflow:ellipsis !important}
+
+/* ===== ⑥ 主界面：按联机版基准图收口字段，每行单行省略 ===== */
+html body.qm-mobile.qm-phase-world #panel{
+  font-size:9px !important;line-height:1.3 !important;
+  max-width:100% !important;overflow:hidden !important;box-sizing:border-box !important}
+html body.qm-mobile.qm-phase-world #panel .pf-line{
+  display:block !important;max-width:100% !important;box-sizing:border-box !important;
+  white-space:nowrap !important;overflow:hidden !important;text-overflow:ellipsis !important;
+  line-height:1.35 !important}
+html body.qm-mobile.qm-phase-world #panel .pf-line b,
+html body.qm-mobile.qm-phase-world #panel .pf-line em{font-weight:600 !important}
+html body.qm-mobile.qm-phase-world #panel .pf-exp{
+  display:flex !important;align-items:baseline !important;gap:6px !important;
+  white-space:nowrap !important;overflow:hidden !important}
+html body.qm-mobile.qm-phase-world #panel .pf-exp>span{
+  min-width:0 !important;overflow:hidden !important;text-overflow:ellipsis !important;
+  white-space:nowrap !important}
+html body.qm-mobile.qm-phase-world #panel .pf-exp>span:first-child{flex:0 0 auto !important}
+html body.qm-mobile.qm-phase-world #panel .pf-exp .pf-buff{
+  flex:1 1 auto !important;font-size:8px !important;color:var(--dim) !important}
+html body.qm-mobile.qm-phase-world #panel .bar{margin:2px 0 !important}
+/* 空窍圆盘（仅参考基准图样式）/ 元海% / 天赋日增% / 进阶按钮态 完整显示 */
+html body.qm-mobile.qm-phase-world #playerCard .qiao{
+  display:block !important;flex:0 0 auto !important;margin:3px auto 0 !important;
+  max-height:none !important;overflow:visible !important;width:96px !important;height:96px !important}
+html body.qm-mobile.qm-phase-world #qiaoCap{
+  display:block !important;visibility:visible !important;
+  font-size:9px !important;line-height:1.3 !important;text-align:center !important;
+  white-space:nowrap !important;overflow:hidden !important;text-overflow:ellipsis !important;
+  margin:2px 0 4px !important;color:var(--gold) !important}
+html body.qm-mobile.qm-phase-world #btnLevel{
+  white-space:nowrap !important;overflow:hidden !important;text-overflow:ellipsis !important;
+  max-width:100% !important;font-size:8px !important}
+/* ⑦ 所有按钮文案单行、不跨容器 */
+html body.qm-mobile.qm-phase-world #playerCard .mini,
+html body.qm-mobile.qm-phase-world #tilebar .mini{
+  white-space:nowrap !important;overflow:hidden !important;text-overflow:ellipsis !important;
+  max-width:100% !important}
+/* ⑦/⑫ 格内文字：单行居中、超长省略，杜绝跨格叠字 */
+html body #mapGrid .tile{
+  white-space:nowrap !important;overflow:hidden !important;
+  max-width:100% !important;min-width:0 !important;box-sizing:border-box !important;
+  display:flex !important;align-items:center !important;justify-content:center !important;
+  text-align:center !important;line-height:1.15 !important;word-break:normal !important;
+  padding:0 1px !important}
+html body #mapGrid .tile .tl{
+  display:block !important;flex:0 1 auto !important;min-width:0 !important;max-width:100% !important;
+  white-space:nowrap !important;overflow:hidden !important;text-overflow:ellipsis !important;
+  text-align:center !important;line-height:1.15 !important;font-size:inherit !important}
+
+/* ===== ⑧ 底部信息条：收成基准图那样的一条（本格 + 状态说明） ===== */
+html body.qm-mobile.qm-phase-world #tilebar{
+  position:fixed !important;left:19% !important;right:22% !important;bottom:0 !important;
+  height:34px !important;min-height:34px !important;max-height:34px !important;
+  display:flex !important;flex-direction:row !important;align-items:center !important;
+  gap:8px !important;padding:4px 10px !important;margin:0 !important;
+  grid-template-columns:none !important;overflow:hidden !important;
+  white-space:nowrap !important;box-sizing:border-box !important;z-index:20 !important}
+html body.qm-mobile.qm-phase-world #tilebar>div{
+  flex:0 1 auto !important;min-width:0 !important;max-height:34px !important;
+  overflow:hidden !important;white-space:nowrap !important;text-overflow:ellipsis !important;
+  display:flex !important;align-items:center !important;gap:5px !important}
+html body.qm-mobile.qm-phase-world #tilebar>div:first-child{flex:0 0 auto !important}
+html body.qm-mobile.qm-phase-world #tilebar>div:nth-child(2){flex:1 1 auto !important}
+html body.qm-mobile.qm-phase-world #tilebar>div:nth-child(3){flex:0 0 auto !important;max-width:26% !important}
+html body.qm-mobile.qm-phase-world #tbName{
+  font-size:11px !important;white-space:nowrap !important;overflow:hidden !important;
+  text-overflow:ellipsis !important;max-width:110px !important}
+html body.qm-mobile.qm-phase-world #tbDesc,
+html body.qm-mobile.qm-phase-world #tbPeople,
+html body.qm-mobile.qm-phase-world #tbActs,
+html body.qm-mobile.qm-phase-world #tbRight{
+  max-height:26px !important;overflow:hidden !important;white-space:nowrap !important;
+  text-overflow:ellipsis !important;line-height:1.25 !important;font-size:9px !important;
+  display:flex !important;align-items:center !important;gap:4px !important;flex-wrap:nowrap !important}
+html body.qm-mobile.qm-phase-world #tbDesc{flex:1 1 auto !important;min-width:0 !important}
+html body.qm-mobile.qm-phase-world #tbActs{display:flex !important;flex:0 1 auto !important}
+html body.qm-mobile.qm-phase-world #tbPeople .mini,
+html body.qm-mobile.qm-phase-world #tbActs .mini{font-size:8px !important;padding:1px 5px !important}
+html body.qm-mobile.qm-phase-world #tbGate{display:none !important}
+
+/* ===== ⑨ 顶栏日期组独立成组，给小地图腾位（联动规则一条不动） ===== */
+html body.qm-mobile.qm-phase-world #qmDayGroup{
+  display:inline-flex !important;align-items:center !important;gap:5px !important;
+  margin-left:auto !important;margin-right:23% !important;
+  padding:2px 8px !important;background:#14181b !important;
+  border:1px solid var(--line) !important;border-radius:8px !important;
+  pointer-events:auto !important;white-space:nowrap !important;overflow:hidden !important;
+  max-width:46% !important;box-sizing:border-box !important}
+html body.qm-mobile.qm-phase-world #qmDayGroup #clock{
+  font-size:10px !important;white-space:nowrap !important;overflow:hidden !important;
+  text-overflow:ellipsis !important;min-width:0 !important}
+html body.qm-mobile.qm-phase-world #qmDayGroup #moonTag{
+  font-size:8px !important;white-space:nowrap !important;flex:0 0 auto !important}
+html body.qm-mobile.qm-phase-world #qmDayGroup #fast{
+  display:inline-flex !important;visibility:visible !important;pointer-events:auto !important;
+  font-size:8px !important;padding:2px 7px !important;flex:0 0 auto !important;
+  white-space:nowrap !important}
+</style>
 
 </body>
 </html>

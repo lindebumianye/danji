@@ -559,6 +559,8 @@
     try {
       w.days = (+w.days || 1) + 0.05;
       w.date = '单机 · 第 ' + Math.floor(w.days) + ' 天';
+      /* offline-0.8：自然跨过整数游戏日也按同套公式日结（+0.05 ×20 = 1 日） */
+      if (maybeSettleDay()) renderFrame(0);
       var cols = (st.cfg && st.cfg.worldCols) || 400;
       var arr = p.explored || (p.explored = []);
       for (var dr = -3; dr <= 3; dr++) for (var dc = -3; dc <= 3; dc++) {
@@ -659,6 +661,11 @@
       frameSummary: [],
       playerBase: null,
       lastSettlement: null,
+      /* offline-0.8：本地日结。burnedDays 与初始 leftYears=60 对应
+         (100 岁 ×365 − 60×365 = 14600)；lastSettledDay 防导入后重复结算。 */
+      burnedDays: 14600,
+      lastSettledDay: null,
+      daySettlement: null,
       skillCd: {}               // 技能冷却（本地契约字段）
     };
   }
@@ -745,8 +752,100 @@
     if (!L.playerBase) L.playerBase = null;
     if (!L.lastSettlement) L.lastSettlement = null;
     if (!L.skillCd || typeof L.skillCd !== 'object') L.skillCd = {};
+    /* offline-0.8 日结字段：导入老存档时按当前值补齐，接着累计而不是回到初始值 */
+    if (typeof L.burnedDays !== 'number')
+      L.burnedDays = Math.max(0, (100 - (+((st.player || {}).leftYears) || 60)) * 365);
+    if (typeof L.lastSettledDay !== 'number')
+      L.lastSettledDay = Math.floor(+((st.world || {}).days) || 1);
+    if (!L.daySettlement) L.daySettlement = null;
+    /* 旧存档可能仍带「寒潭·老千八」：从同一套 E.WORLD 重取，不另写映射表 */
+    if (st.tile && typeof st.tile.name === 'string' && st.tile.name.indexOf('老千八') >= 0) {
+      try {
+        var EW = window.ENGINE;
+        if (EW && EW.tileWorld) st.tile.name = EW.tileWorld(st.tile.r, st.tile.c) || st.tile.name;
+      } catch (e) { }
+    }
     return L;
   }
+
+  /* ================= offline-0.8：本地日结（游戏日 +1） =================
+     公式全部取自同源 ENGINE：dailyExpGain / addExp / dailyRecover / canLevel /
+     leftYears / zhenyuanMaxOf。不引入任何服务端帧；结算写回 state_v1，
+     调用方随后 renderFrame(0) 让面板即时 render() 一次。
+     初始档静态常量不变（100/100 血 · 50/50 真元 · 0/100 经验 · 60 寿元），
+     不抄基准图那个第 58 年后期存档的 360/360、650/650。 */
+  function dailyGainOf(p) {
+    p = p || {};
+    var E = window.ENGINE || {}, buff = (+p.expBuffDays || 0) > 0;
+    if (E.dailyExpGain) return E.dailyExpGain(+p.expNeed || 100, +p.talentRate || 0.012, buff);
+    return (+p.expNeed || 100) * (+p.talentRate || 0.012);
+  }
+  function settleOneDay(st, acc) {
+    var p = st.player, E = window.ENGINE || {}, L = localState();
+    var gain = dailyGainOf(p), beforeExp = +p.exp || 0;
+    if (acc.days === 0) acc.expBefore = beforeExp;
+    /* Q99/Q100：经验满后不再增加、不保留溢出；返回本次实际增加量 */
+    var got = E.addExp ? E.addExp(p, gain) : (function () {
+      var cap = +p.expNeed || 100, b = +p.exp || 0;
+      p.exp = Math.min(cap, b + Math.max(0, gain)); return p.exp - b;
+    })();
+    /* Q51：每游戏日回血 + 回真元（同源 dailyRecover） */
+    if (E.dailyRecover) E.dailyRecover(p, 1);
+    if (+p.expBuffDays > 0) p.expBuffDays = Math.max(0, +p.expBuffDays - 1);
+    /* 寿元：burnedDays 逐日累计，整数岁按同源 leftYears() 换算 */
+    L.burnedDays = (+L.burnedDays || 0) + 1;
+    if (E.leftYears) p.leftYears = E.leftYears(L.burnedDays, +p.lifeBonusDays || 0);
+    /* 元海 / 空窍同源：只有 qiaoCap 是真实基数(>=100) 才用 zhenyuanMaxOf 重算，
+       单机占位 qiaoCap=1 时保持 50/50 初始档，绝不把上限算成 0。 */
+    if (E.zhenyuanMaxOf && (+p.qiaoCap || 0) >= 100)
+      p.zhenyuanMax = E.zhenyuanMaxOf(+p.qiaoCap, +p.seaRatio || 0.12);
+    p.canLevel = !!(E.canLevel ? E.canLevel(p) : ((+p.exp || 0) >= (+p.expNeed || 1)));
+    acc.expGain += got; acc.days++;
+    acc.expAfter = +p.exp || 0; acc.hpAfter = +p.hp || 0;
+    acc.zhenyuanAfter = +p.zhenyuan || 0; acc.leftYears = +p.leftYears || 0;
+    acc.burnedDays = L.burnedDays; acc.seaRatio = +p.seaRatio || 0.12;
+    acc.qiaoCap = +p.qiaoCap || 1; acc.zhenyuanMax = +p.zhenyuanMax || 50;
+    acc.talentRate = +p.talentRate || 0.012;
+  }
+  function maybeSettleDay() {
+    var st = S.state;
+    if (!st || !st.world || !st.player) return 0;
+    var L = localState(), cur = Math.floor(+st.world.days || 1);
+    if (typeof L.lastSettledDay !== 'number') L.lastSettledDay = cur;
+    var n = cur - L.lastSettledDay;
+    if (!(n > 0)) return 0;
+    if (n > 365) n = 365;                    // 防止异常跳变一次结算过多
+    var dayBefore = L.lastSettledDay;
+    var acc = { days:0, expGain:0, expBefore:+st.player.exp || 0, expAfter:0,
+      hpAfter:0, zhenyuanAfter:0, leftYears:0, burnedDays:0,
+      seaRatio:0, qiaoCap:0, zhenyuanMax:0, talentRate:0 };
+    for (var i = 0; i < n; i++) settleOneDay(st, acc);
+    L.lastSettledDay = cur;
+    var ds = {
+      type: 'day', dayBefore: dayBefore, dayAfter: cur, delta: acc,
+      expGainPerDay: Math.round(dailyGainOf(st.player) * 1000) / 1000,
+      playerBefore: { exp: acc.expBefore },
+      playerAfter: { exp: acc.expAfter, leftYears: acc.leftYears, seaRatio: acc.seaRatio,
+        qiaoCap: acc.qiaoCap, zhenyuanMax: acc.zhenyuanMax,
+        talentRate: acc.talentRate, canLevel: !!st.player.canLevel },
+      ts: Date.now()
+    };
+    L.daySettlement = ds;                    // 日结专用，不被战斗结算覆盖
+    L.lastSettlement = ds;                   // 主界面态报告直接看到 type:'day'
+    saveState();
+    return n;
+  }
+  function localAdvanceDay(o) {
+    var st = S.state;
+    if (!st || !st.world) return true;
+    var w = st.world, n = Math.max(1, +(o && o.days) || 1);
+    w.days = Math.floor(+w.days || 1) + n;
+    w.date = '单机 · 第 ' + Math.floor(w.days) + ' 天';
+    maybeSettleDay();
+    renderFrame(0);                          /* 面板即时 render() 一次 */
+    return true;
+  }
+
   function traceLocal(arr, o, cap) {
     try {
       arr.push({ t: Date.now(), type: String(o.type || ''), r: o.r, c: o.c });
@@ -968,31 +1067,38 @@
       setTimeout(function () { try { fc.classList.remove(name); } catch (e) { } }, ms);
     } catch (e) { }
   }
-  function battleFloatText(sum, fms) {
+  function fxAnchor(rowId) {
+    var row = null, card = null;
+    try { row = document.getElementById(rowId); } catch (e) { }
+    try { card = row && row.querySelector ? row.querySelector('.bt-card') : null; } catch (e) { }
+    return { row:row, card:card || row };
+  }
+  /* offline-0.8：飘字锚点锁定在左半战场（58%），绝不飘到右半日志区；
+     z-index 900 高于 fightCard(500) 但低于工具条；停留按联机版基准 floatTextMs。 */
+  function battleFloatText(text, kind, fms, anchorEl) {
     if (typeof document === 'undefined' || !document.body || !document.createElement) return;
-    var anchor = null;
-    try {
-      anchor = document.querySelector('#btEnemyRow .bt-card') ||
-               document.getElementById('btEnemyRow') ||
-               document.getElementById('fightCard');
-    } catch (e) { }
+    var anchor = anchorEl;
+    if (!anchor) {
+      try { anchor = document.querySelector('#btEnemyRow .bt-card') ||
+                     document.getElementById('btEnemyRow'); } catch (e) { }
+    }
     var r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
     if (!r) return;
-    var heal = !(+sum.damage > 0);
     var f = document.createElement('div');
-    f.className = 'bt-float ' + (heal ? 'heal' : 'dmg');
-    f.textContent = heal ? '+气血' : ('-' + (+sum.damage || 0));
+    f.className = 'bt-float ' + kind; f.textContent = text;
     try { f.style.setProperty('--qm-float-ms', fms + 'ms'); } catch (e) { }
-    f.style.left = ((r.left || 0) + (r.width || 120) / 2) + 'px';
-    f.style.top = ((r.top || 0) + 30) + 'px';
+    var vw = window.innerWidth || 1024, vh = window.innerHeight || 600;
+    var x = Math.max(12, Math.min(Math.round(vw * 0.55), (r.left || 0) + (r.width || 120) / 2));
+    var y = Math.max(20, Math.min(vh - 40, (r.top || 0) + 16));
+    f.style.left = x + 'px'; f.style.top = y + 'px';
     try { document.body.appendChild(f); } catch (e) { return; }
     setTimeout(function () { try { if (f.remove) f.remove(); } catch (e) { } }, fms);
   }
   function consumeBattleFx(ev, sum) {
     var L = localState();
     if (!L.fxConsumed || typeof L.fxConsumed !== 'object') L.fxConsumed = fxConsumedFresh();
-    var F = L.fxConsumed, fc = null;
-    try { fc = document.getElementById('fightCard'); } catch (e) { }
+    var F = L.fxConsumed;
+    var en = fxAnchor('btEnemyRow'), al = fxAnchor('btAllyRow');
     var wms = Math.max(16, +T.attackWindupMs || 260);
     var hms = Math.max(16, +T.hitFlashMs || 120);
     var sms = Math.max(16, +T.cameraShakeMs || 180);
@@ -1000,18 +1106,20 @@
     if (ev === 'action') {
       A.fx.windupMs = wms;                 /* ← tuningConsumed.attackWindupMs 不再是 0 */
       F.windup = true;
-      fxClass(fc, 'qm-battle-windup', wms, '--qm-windup-ms');
+      fxClass(al.row, 'qm-fx-windup', wms, '--qm-windup-ms');
     } else if (ev === 'damage') {
       A.fx.flashMs = hms; A.fx.shakeMs = sms;
       F.hitFlash = true; F.cameraShake = true; F.floatText = true;
-      fxClass(fc, 'qm-battle-flash', hms, '--qm-flash-ms');
-      fxClass(fc, 'qm-battle-shake', sms, '--qm-shake-ms');
-      battleFloatText(sum, fms);
+      /* 我方出手 → 敌方卡闪 / 抖 / 飘伤害；我方受击 → 我方卡飘承伤 */
+      fxClass(en.row, 'qm-fx-flash', hms, '--qm-flash-ms');
+      fxClass(en.row, 'qm-fx-shake', sms, '--qm-shake-ms');
+      if (+sum.damage > 0) battleFloatText('-' + (+sum.damage || 0), 'dmg', fms, en.card);
+      if (+sum.taken > 0)  battleFloatText('-' + (+sum.taken || 0), 'dmg', fms, al.card);
     } else if (ev === 'enemy_hp' || ev === 'settle') {
       var mx = +sum.enemyMax || 1, hp = +sum.enemyHp || 0;
-      if (hp > 0 && hp / mx <= 0.3) {      /* 残血爆发：敌方 ≤30% 触发 */
+      if (hp > 0 && hp / mx <= 0.3) {      /* 残血爆发：敌方 ≤30% 触发，锚定敌方区 */
         F.lowHpBurst = true;
-        fxClass(fc, 'qm-battle-lowhp', 620, null);
+        fxClass(en.row, 'qm-fx-lowhp', 620, null);
       }
     }
   }
@@ -1232,7 +1340,8 @@
     if (!st || !st.player) return true;
     var b = L.battle;
     L.lastSettlement = {
-      battleRounds: L.battleRounds || 0, frameSummary: L.frameSummary.slice(-60),
+      type: 'battle', battleRounds: L.battleRounds || 0,
+      frameSummary: L.frameSummary.slice(-60),
       damage: 0, taken: 0, drop: null, win: false, cancelled: true, ts: Date.now()
     };
     L.battle = null; L.battlePhase = 'settled';
@@ -1255,7 +1364,8 @@
     st.player.fight = null; st.player.waitingAction = false;
     L.battle = null; L.battlePhase = 'settled';
     L.lastSettlement = {
-      battleRounds: L.battleRounds || 0, frameSummary: L.frameSummary.slice(-60),
+      type: 'battle', battleRounds: L.battleRounds || 0,
+      frameSummary: L.frameSummary.slice(-60),
       damage: res.damage, taken: res.taken, drop: res.drop, win: true, ts: Date.now()
     };
     saveState(); renderFrame(0);
@@ -1531,6 +1641,7 @@
         case 'task_event_start':
         case 'hidden_task':       startLocalBattle(ty, o.kind); return true;
         case 'battle_action':     return localBattleAction(o);
+        case 'day_advance':        return localAdvanceDay(o);
         case 'battle_leave':      return battleLeave();
         case 'kai_open':          return localKaiOpen();
         case 'kai_leave':         return localKaiLeave(true);
@@ -1779,6 +1890,15 @@
                    try { return Object.assign(fxConsumedFresh(), localState().fxConsumed || {}); }
                    catch (e) { return fxConsumedFresh(); }
                  })(),
+                 /* offline-0.8：日结诊断（lastSettlement 为 day 或 battle 二选一，
+                    daySettlement 专留最后一次日结，不会被战斗覆盖） */
+                 dayBefore: (function () { try { var d = localState().daySettlement; return d ? d.dayBefore : null; } catch (e) { return null; } })(),
+                 dayAfter: (function () { try { var d = localState().daySettlement; return d ? d.dayAfter : null; } catch (e) { return null; } })(),
+                 expGainPerDay: (function () {
+                   try { var d = localState().daySettlement;
+                     return d ? d.expGainPerDay : Math.round(dailyGainOf((S.state && S.state.player) || {}) * 1000) / 1000; }
+                   catch (e) { return 0; } })(),
+                 daySettlement: (function () { try { return localState().daySettlement || null; } catch (e) { return null; } })(),
                  diagnostics: diag,
                 note: '本机导出；不含设备标识符，需由测试者手动回传给项目方' },
         bugs: BUGS.slice(),
