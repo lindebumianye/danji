@@ -230,11 +230,47 @@ ck("本地帧发生器 QM_OFFLINE.emitBattleFrame() 存在且只发同形 snapsh
 ck("回合事件序列 6 类齐全（回合开始/出手/伤害/对手血量/技能可用态/结算）",
    all(("push('%s'" % e) in shim for e in
        ('round_start','action','damage','enemy_hp','skill_ready','settle')))
-ck("220ms 补间窗口 / rAF / 空闲停帧，且不污染移动 animHistory",
+# 0.7 起移动改为「格数 ×150ms」、每回合独立 battleRoundMs 窗口；
+# 这里不删检查，只把过期的 220ms 常量断言升级成新口径，并补逐格 / 节奏 / 特效字段核验。
+ck("0.7 节奏窗口：逐格 150ms / 每回合 1400ms / rAF / 空闲停帧，且不污染移动 animHistory",
    "function battleWindow(" in shim and "QM_BATTLE_ANIM" in shim and
    "BA.stoppedIdle = true" in shim and "cancelBattleWindow()" in shim and
-   "+T.moveAnimMs || 220" in shim and "BA.history.push(BA.last)" in shim and
+   "+T.moveStepMs || 150" in shim and "A.duration = steps * stepMs" in shim and
+   "+T.battleRoundMs || 1400" in shim and "BA.battleRoundMs = duration" in shim and
+   "BA.history.push(BA.last)" in shim and
    "独立 BATTLE_ANIM，不写 A.history" in shim)
+ck("0.7 战斗层特效：前摇 / 飘字 / 命中闪 / 镜头抖 / 残血爆发 逐项 bool 记账",
+   "function fxConsumedFresh()" in shim and "function consumeBattleFx(" in shim and
+   "function battleFloatText(" in shim and
+   all(("F.%s = true" % k) in shim for k in
+       ("windup","floatText","hitFlash","cameraShake","lowHpBurst")) and
+   "qm-battle-windup" in shim and "qm-battle-lowhp" in shim and
+   "A.fx.windupMs = wms" in shim)
+ck("0.7 Bug 报告补 battleRoundMs / floatTextMs / fxConsumed / 可接数分开报",
+   "battleRoundMs: (window.QM_BATTLE_ANIM" in shim and
+   "floatTextMs: +T.floatTextMs || 1100" in shim and
+   "fxConsumed: (function ()" in shim and
+   "boardAvailable: LOCAL_BOARD.length - doneN" in shim and
+   "boardCompleted: doneN" in shim)
+ck("0.7 左上 NaN 槽位：逐字段默认值 + 字号 / 裁切收口",
+   "function bt2fS(){var s=window.__bt2f||(window.__bt2f={});" in h and
+   "Number(S.act)||1" in h and "qm07Css" in h and
+   "#btStage .bt-round .n" in h and "text-overflow:ellipsis" in h)
+ck("0.7 右下同一容器多视图：背包 / 调息 / 蛊卡详情，不新开 modal",
+   "window.QM_BATTLE_VIEW" in h and "p.id='qmBattlePane'" in h and
+   "qm-view-alt" in h and "function viewBag()" in h and
+   "function viewRest()" in h and "function viewDetail(" in h and
+   "data-view','fight'" in h and "back:back" in h)
+ck("0.7 主界面按框选收口：标题缩小 / 面板扩展 / 地块条扩增 / 顶栏退让 / 摆摊挪位",
+   "qm-phase-world h1{font-size:8px" in h and
+   "#playerCard" in h and "height:calc(100vh - 96px)" in h and
+   "#tilebar" in h and "min-height:88px" in h and
+   "margin-right:23%" in h and "qm-mini-folded" in h and
+   'id="u2Stall">摆 摊</button>' in h)
+ck("0.7 悬赏状态机：完成态置灰 / 重复点击内联反馈 / 不吞本地 modal",
+   "b3l-btn-done" in h and "b3l-done-tip" in h and
+   'data-done="1"' in h and "不再无条件 closeModal" in h and
+   "L.completed[T.id] = true" in shim)
 ck("战斗帧喂回原渲染链路（player.fight / waitingAction / cfg.guSkills / equipped）",
    "p.fight = s.noFight ? null : battleFight(s, event);" in shim and
    "p.waitingAction = !!s.waiting" in shim and

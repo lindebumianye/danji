@@ -4304,8 +4304,8 @@ html body.qm-phase-kai #kaiScroll{height:110px !important}
       <div style="margin-top:8px">
         <button class="mini" id="btnBag">背包</button><button class="mini" id="btnCodex">图鉴</button>
         <button class="mini" id="btnStone">使用元石</button><button class="mini" id="btnLevel">手动进阶</button><button class="mini" id="btnFriends2w">好友 / 私聊</button>
-        <button class="mini" id="btnKaiLocal" title="首次进入 / 一转境界可触发">开 窍 大 典</button>
-        <button class="mini" id="u2Stall">摆 摊</button>
+        <!-- offline-0.7：摆摊从面板底部单独一行挪到「好友 / 私聊」同排（蓝框标注位） -->
+        <button class="mini" id="u2Stall">摆 摊</button><button class="mini" id="btnKaiLocal" title="首次进入 / 一转境界可触发">开 窍 大 典</button>
       </div>
     </div>
 
@@ -4983,10 +4983,11 @@ function openBounty(){
     h+='<div class="b3l-grid">';
     items.forEach(x=>{
       const is2=x.辑==='第二辑';
+      const doneCls=(x.状态==='已完成')?' b3l-done':'';
       let badge='<span class="b3l-badge'+(is2?' z2':'')+'">'+esc2f(is2?'第二辑':'第一辑')+'</span>';
       if(is2)badge+='<span class="b3l-badge'+(x.难度档==='D4'?' d4':(x.难度档==='D3'?' d3':''))+'">'+
         esc2f(x.难度档||'')+'</span>';
-      h+='<div class="bcard b3l-card'+(is2?' b3l-new':'')+'">';
+      h+='<div class="bcard b3l-card'+(is2?' b3l-new':'')+doneCls+'">';
       h+='<div class="n">'+badge+esc2f(x.委托名)+'</div>';
       h+='<div class="d">'+esc2f(x.发布人)+' · '+esc2f(x.地点)+'</div>';
       h+='<div class="d">目标：'+esc2f(x.目标)+'</div>';
@@ -5009,7 +5010,10 @@ function openBounty(){
           '</b> · 功绩 '+esc2f(x.奖励功绩)+' · 经验 '+esc2f(x.经验)+
           ' ｜ '+esc2f(x.状态||'可接')+'</div>';
       }
-      h+='<div class="p"><button class="mini" data-tid="'+esc2f(x.id)+'">揭榜接取</button></div></div>';
+      /* offline-0.7：完成态置灰标「已完成」，重复点击给明确本地反馈，不静默 */
+      const done=(x.状态==='已完成');
+      h+='<div class="p"><button class="mini'+(done?' b3l-btn-done':'')+'" data-tid="'+esc2f(x.id)+
+         '"'+(done?' data-done="1"':'')+'>'+(done?'已完成 · 不可再接':'揭榜接取')+'</button></div></div>';
     });
     h+='</div>';
     if(!items.length)h+='<div class="kv">榜空了。执事说：这月的活都接走了，下月五号再来。</div>';
@@ -5019,7 +5023,20 @@ function openBounty(){
      '配方奖励只解锁不直接发蛊。委托战斗统一刷一场，不做夜晚 / 组队 / 采集小游戏判定。</div>';
   modal('悬 赏 榜',h);
   $('#mBody').querySelectorAll('[data-tid]').forEach(b=>b.onclick=()=>{
-    send({type:'accept_task',task_id:b.getAttribute('data-tid')});closeModal();});
+    /* offline-0.7：0.6 起 localAcceptTask 会弹「已完成 / 揭榜成功」反馈，旧代码
+       无条件 closeModal() 把它立刻吞掉 → 用户看到「点已完成榜没任何反应」。 */
+    if(b.getAttribute('data-done')==='1'){
+      if(window.toast)window.toast('这条委托已完成，换一张「可接」的榜吧',false,2200);
+      /* 内联反馈兜底：toast 不可用 / 被遮挡时仍可见，且不新开第二层 modal */
+      var tip=b.parentNode.querySelector('.b3l-done-tip')||document.createElement('div');
+      tip.className='b3l-done-tip';tip.style.cssText='color:#e8c46a;font-size:9px;margin-top:4px';
+      tip.textContent='这条委托已完成，不可再接；换一张「可接」的榜吧';
+      if(!tip.parentNode)b.parentNode.appendChild(tip);
+      return;                       // 不 send、不 closeModal，但反馈明确可见
+    }
+    send({type:'accept_task',task_id:b.getAttribute('data-tid')});
+    /* 不再无条件 closeModal：本地 handler 自己决定弹哪张反馈 */
+  });
   const bs=$('#bSubmit');if(bs)bs.onclick=()=>{send({type:'submit_task'});closeModal();};
 }
 function openMerit(){
@@ -5604,8 +5621,16 @@ function mmInitEvents(){
 // ==================== 阶段2f：UI 公共工具 ====================
 function esc2f(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
-function bt2fS(){var s=window.__bt2f;
-  if(!s)s=window.__bt2f={act:0,lastHp:{},logs:[],bound:false,waiting:false,units:[]};
+/* offline-0.7：qm011Fx / qm013Feel 会先建 window.__bt2f={}，旧写法只在「不存在」时
+   补 act:0，导致 S.act++ → NaN、#btRound 显示 NaN。改成逐字段补齐，任何先建的
+   空对象都拿得到有限默认值。 */
+function bt2fS(){var s=window.__bt2f||(window.__bt2f={});
+  if(typeof s.act!=='number'||!isFinite(s.act))s.act=0;
+  if(!s.lastHp||typeof s.lastHp!=='object')s.lastHp={};
+  if(!Array.isArray(s.logs))s.logs=[];
+  if(typeof s.bound!=='boolean')s.bound=false;
+  if(typeof s.waiting!=='boolean')s.waiting=false;
+  if(!Array.isArray(s.units))s.units=[];
   return s;}
 function fmtEff2f(e){
   if(e==null)return '';
@@ -5733,9 +5758,12 @@ function btFloat(id,text,kind){
   if(!document.body||typeof document.createElement!=='function')return;
   var r=el.getBoundingClientRect(),f=document.createElement('div');
   f.className='bt-float '+kind;f.textContent=text;
+  /* offline-0.7：飘字停留与 CSS 动画时长统一由 floatTextMs 驱动，保证可读 */
+  var fms=(window.QM_OFFLINE_TUNING&&+window.QM_OFFLINE_TUNING.floatTextMs)||1100;
+  try{f.style.setProperty('--qm-float-ms',fms+'ms');}catch(e){}
   f.style.left=(r.left+(r.width||100)/2)+'px';f.style.top=(r.top+30)+'px';
   document.body.appendChild(f);
-  setTimeout(function(){if(f.remove)f.remove();},1100);}
+  setTimeout(function(){if(f.remove)f.remove();},fms);}
 function openBtUnit(u,isEnemy,ctx){
   var body=$('#btUnitBody'),mask=$('#btUnit'),tt=$('#btUnitTitle');if(!body)return;
   var hp=Math.max(0,Math.round(u.hp||0)),max=Math.max(1,u.max||1),h='';
@@ -5853,12 +5881,12 @@ function renderBattleStage(){
   stage.classList.remove('bt-hide');if(fc)fc.classList.add('bt-on');
   var us=f.units,pr=f.progress||{},spar=!!me.spar;
   var waiting=spar?(me.spar.waiting===me.spar.you):!!me.waitingAction;
-  if(waiting&&!S.waiting)S.act++;
+  if(waiting&&!S.waiting)S.act=(Number(S.act)||0)+1;
   S.waiting=waiting;
   var cur=waiting?'me':null;
   S.units=us;
   var tr=$('#btTrack');if(tr)tr.innerHTML=btTrackHTML(us,pr,cur);
-  var rn=$('#btRound');if(rn)rn.textContent=Math.max(1,S.act);
+  var rn=$('#btRound');if(rn)rn.textContent=Math.max(1,Number(S.act)||1);
   var ctx={zy:me.zhenyuan,zyMax:me.zhenyuanMax,power:me.power,spar:spar,progress:pr};S.ctx=ctx;
   var er=$('#btEnemyRow'),ar=$('#btAllyRow');
   if(er)er.innerHTML=us.filter(function(u){return !btAlly(u);}).map(function(u){return btCardHTML(u,true,ctx,cur);}).join('');
@@ -5990,6 +6018,9 @@ function matSourceOf(d){
   tabs.addEventListener('click',function(e){
     var b=e.target.closest?e.target.closest('button[data-q]'):null;if(!b)return;
     var q=b.getAttribute('data-q');
+    /* offline-0.7：战斗/调息/背包页只在右下同一容器内切视图，
+       不新开 modal、不叠加第二套 DOM；flee 仍交回原「离开战斗」。 */
+    if(window.QM_BATTLE_VIEW&&window.QM_BATTLE_VIEW.tab(q,b))return;
     if(q==='fight'){if(act)act.style.display='';return;}
     if(q==='rest'){var r=document.getElementById('restBtn');if(r)r.click();else if(window.toast)toast('当前没有可行动的回合');return;}
     if(q==='bag'){var bb=document.getElementById('btnBag');if(bb)bb.click();return;}
@@ -8277,6 +8308,219 @@ window.QM013_TEST={
 })();
 </script>
 
+
+
+<!-- ================= offline-0.7 收尾：槽位 / 战斗特效 / 主界面布局（按批注图） =================
+     全部用 html body.qm-mobile.qm-phase-world 高优先级 + !important，
+     只覆盖本轮 10 项点名的位置；qm-mini-folded / #chatCard / #miniWrap 的
+     「小地图收起 → 聊天面板自动扩展」联动一条都不碰（第 8 项要求保持）。 -->
+<style id="qm07Css">
+/* ① 左上 NaN 槽位：字号过大 / 「次行动」被裁切，容器 overflow 与 line-height 一并核 */
+html body.qm-battle #btStage .bt-round{
+  width:52px !important;min-width:52px !important;max-width:52px !important;
+  height:30px !important;padding:1px 2px !important;
+  overflow:hidden !important;justify-content:center !important;box-sizing:border-box !important}
+html body.qm-battle #btStage .bt-round .n{
+  font-size:11px !important;line-height:1.1 !important;height:13px !important;
+  max-width:48px !important;overflow:hidden !important;white-space:nowrap !important;
+  text-overflow:ellipsis !important;text-shadow:none !important}
+html body.qm-battle #btStage .bt-round .c{
+  font-size:8px !important;line-height:1.15 !important;letter-spacing:0 !important;
+  max-width:48px !important;overflow:hidden !important;white-space:nowrap !important;
+  text-overflow:ellipsis !important;height:10px !important}
+html body.qm-battle #btStage .bt-turnbar{overflow:hidden !important}
+
+/* ③ 战斗层特效：命中闪 / 镜头抖动 / 出手前摇 / 残血爆发 都挂在 #fightCard，
+   不再只作用于战斗时隐藏的 #mapGrid；时长由 CSS 变量（shim 喂值）驱动 */
+@keyframes qm07Flash{0%{box-shadow:inset 0 0 0 3px rgba(255,233,168,.9)}
+  100%{box-shadow:inset 0 0 0 0 rgba(255,233,168,0)}}
+@keyframes qm07Shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-3px)}
+  75%{transform:translateX(3px)}}
+@keyframes qm07Windup{0%{filter:brightness(1)}100%{filter:brightness(1.35)}}
+@keyframes qm07LowHp{0%,100%{box-shadow:0 0 0 0 rgba(224,104,95,0)}
+  50%{box-shadow:0 0 14px 3px rgba(224,104,95,.75)}}
+html body.qm-battle #fightCard.qm-battle-flash{animation:qm07Flash var(--qm-flash-ms,120ms) ease-out 1}
+html body.qm-battle #fightCard.qm-battle-shake{animation:qm07Shake var(--qm-shake-ms,180ms) ease-in-out 1}
+html body.qm-battle #fightCard.qm-battle-windup #actPanel{animation:qm07Windup var(--qm-windup-ms,260ms) ease-in-out 1}
+html body.qm-battle #fightCard.qm-battle-lowhp #btEnemyRow .bt-card{animation:qm07LowHp 620ms ease-in-out 2}
+html body.qm-battle .bt-float{animation-duration:var(--qm-float-ms,1100ms) !important}
+
+/* ② 右下同一容器多视图：唯一新增 pane，页签只换内容，不新开 modal */
+html body.qm-battle #qmBattlePane{display:none !important;
+  border:1px solid var(--gold);border-radius:9px;background:#11171a;
+  padding:8px;margin-top:6px;min-height:96px;max-height:100%;overflow:auto;
+  font-size:10px;line-height:1.6;box-sizing:border-box}
+html body.qm-battle #qm3aLeft.qm-view-alt #actPanel{display:none !important}
+html body.qm-battle #qm3aLeft.qm-view-alt #qmBattlePane{display:block !important}
+html body.qm-battle #qmBattlePane .vhead{color:var(--gold);font-size:11px;margin-bottom:6px;
+  border-bottom:1px solid var(--line);padding-bottom:4px}
+html body.qm-battle #qmBattlePane .vrow{padding:3px 0;border-bottom:1px dashed #26302e}
+html body.qm-battle #qmBattlePane .vrow b{color:#dcd2ae}
+html body.qm-battle #qmBattlePane .mini{margin:3px 4px 0 0}
+html body.qm-battle #qm3aTabs button.on{color:var(--gold);border-color:var(--gold)}
+
+/* ④ 紫框标题缩小，空出位置给左侧玩家面板 */
+html body.qm-mobile.qm-phase-world h1{font-size:8px !important;letter-spacing:1px !important;
+  max-width:92px !important;height:22px !important;line-height:22px !important}
+html body.qm-mobile.qm-phase-world h1::after{font-size:6px !important;letter-spacing:0 !important}
+
+/* ⑤ 玩家面板向下扩展到底部：空窍圆完整显示、按钮不被裁 */
+html body.qm-mobile.qm-phase-world #playerCard{
+  height:calc(100vh - 96px) !important;max-height:none !important;
+  overflow:visible !important;display:flex !important;flex-direction:column !important;
+  padding-top:22px !important;box-sizing:border-box !important}
+html body.qm-mobile.qm-phase-world #playerCard .qiao{
+  display:block !important;flex:0 0 auto !important;margin:2px auto 0 !important;
+  max-height:none !important;overflow:visible !important}
+html body.qm-mobile.qm-phase-world #qiaoCap{display:block !important;overflow:visible !important}
+html body.qm-mobile.qm-phase-world #playerCard>div:last-child{
+  display:flex !important;flex-wrap:wrap !important;gap:3px !important;
+  margin-top:auto !important;padding-bottom:4px !important}
+html body.qm-mobile.qm-phase-world #playerCard .mini{font-size:8px !important;flex:0 0 auto !important}
+
+/* ⑥ 地块信息条扩增到地图下方红框范围（横贯地图下方），地图格尺寸一字不动 */
+html body.qm-mobile.qm-phase-world #tilebar{
+  position:fixed !important;left:19% !important;right:22% !important;bottom:0 !important;
+  height:auto !important;min-height:88px !important;max-height:none !important;
+  display:grid !important;grid-template-columns:1fr 1fr 96px !important;
+  align-items:start !important;gap:6px !important;padding:7px 10px !important;
+  overflow:visible !important;z-index:20 !important}
+html body.qm-mobile.qm-phase-world #tilebar>div{max-height:none !important;
+  overflow:visible !important;white-space:normal !important;flex:none !important}
+html body.qm-mobile.qm-phase-world #tbDesc{max-height:none !important;overflow:visible !important;
+  white-space:normal !important;text-overflow:clip !important;line-height:1.45 !important}
+html body.qm-mobile.qm-phase-world #tbPeople{max-height:none !important;overflow:visible !important;
+  white-space:normal !important;text-overflow:clip !important;line-height:1.45 !important}
+html body.qm-mobile.qm-phase-world #tbActs{display:block !important}
+html body.qm-mobile.qm-phase-world #tbRight{max-height:none !important;overflow:visible !important}
+
+/* ⑦ 顶栏「单机·第 N 天 月相」从最右往左挪，给右上小地图腾位置；
+   不碰 #miniWrap / #chatCard / qm-mini-folded 任何联动规则 */
+html body.qm-mobile.qm-phase-world #world>.card:first-child>div:first-child{
+  margin-left:auto !important;margin-right:23% !important}
+html body.qm-mobile.qm-phase-world #world>.card:first-child #clock{font-size:10px !important}
+html body.qm-mobile.qm-phase-world #world>.card:first-child #moonTag{font-size:8px !important}
+
+/* ⑩ 已完成悬赏：卡片置灰标「已完成」 */
+html body .b3l-card.b3l-done{opacity:.48 !important;filter:grayscale(.7) !important}
+html body .b3l-card.b3l-done .n{color:var(--dim) !important}
+html body .b3l-btn-done{opacity:.6 !important;cursor:default !important}
+</style>
+
+
+<!-- ================= offline-0.7：右下同一容器多视图（QM_BATTLE_VIEW） =================
+     页签只换 #qmBattlePane 的内容；战斗态显示原 #actPanel（联机版蛊卡 + 普攻，
+     一行未重画）；点背包/调息/蛊卡只在 pane 内切视图，不新开 modal、不叠第二套 DOM。 -->
+<script id="qm07BattleView">
+(function(){
+  'use strict';
+  if(typeof document==='undefined'||!document.getElementById)return;
+  var $=function(s,r){return (r||document).querySelector(s);};
+  var esc=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});};
+  var V='fight', GU='';
+  function left(){return document.getElementById('qm3aLeft');}
+  function act(){return document.getElementById('actPanel');}
+  function pane(){
+    var p=document.getElementById('qmBattlePane');
+    if(!p){
+      p=document.createElement('div');p.id='qmBattlePane';p.setAttribute('data-view','fight');
+      var L=left();if(!L)return null;L.appendChild(p);
+    }
+    return p;
+  }
+  function mark(q){
+    var tabs=document.getElementById('qm3aTabs');if(!tabs)return;
+    Array.prototype.forEach.call(tabs.querySelectorAll('button[data-q]'),function(b){
+      b.classList.toggle('on',b.getAttribute('data-q')===(q==='detail'?'fight':q));});
+  }
+  function show(name,html){
+    var L=left(),p=pane();if(!L||!p)return;
+    V=name;p.setAttribute('data-view',name);p.innerHTML=html||'';
+    L.classList.toggle('qm-view-alt',name!=='fight');
+    if(act()&&name!=='fight')act().style.display='';   // class 控制，不写 inline 覆盖
+    mark(name);
+    /* 回战斗页时把原 actPanel 交还给 renderFight() 管理 */
+    if(name==='fight'&&act())act().style.display='';
+  }
+  function back(){
+    show('fight','');
+    var p=pane();if(p)p.innerHTML='';
+  }
+  function itemsLocal(){
+    var out=[],me=window.me||{};
+    try{
+      if(typeof window.allItems==='function')out=window.allItems(false)||[];
+    }catch(e){}
+    if(!out.length){
+      var inv=me.inventory||{};
+      Object.keys(inv).forEach(function(n){if(+inv[n]>0)out.push({name:n,num:+inv[n],info:'物品'});});
+      (me.bag||[]).forEach(function(n){out.push({name:n,num:1,info:'蛊虫'});});
+    }
+    return out;
+  }
+  function viewBag(){
+    var it=itemsLocal(),h='<div class="vhead">背 包 · 本地已有物品（'+it.length+' 类）</div>';
+    if(!it.length)h+='<div class="vrow">背包是空的（本地单机快照，掉落结算后会有物品）。</div>';
+    else it.slice(0,40).forEach(function(x){
+      h+='<div class="vrow"><b>'+esc(x.name)+'</b> ×'+esc(x.num)+'　<span style="color:var(--dim)">'+esc(x.cat||x.info||'')+'</span></div>';});
+    h+='<button class="mini" id="bvBack">返回战斗页</button>';
+    show('bag',h);
+  }
+  function viewRest(){
+    var h='<div class="vhead">调 息 · 本回合放弃出手</div>'+
+      '<div class="vrow">调息可回复少量气血与真元；不与普攻 / 蛊虫同回合释放。</div>'+
+      '<div class="vrow">点下方按钮即把「调息」作为本回合行动提交。</div>'+
+      '<button class="mini" id="bvRest">本回合调息</button> '+
+      '<button class="mini" id="bvBack">返回战斗页</button>';
+    show('rest',h);
+  }
+  function viewDetail(name){
+    GU=name;var E=window.ENGINE||{},sk=(E.GU_SKILLS||{})[name]||{},rank=1;
+    try{if(E.guRankOf)rank=E.guRankOf(name)||1;}catch(e){}
+    var desc='';
+    try{if(typeof window.btGuDesc==='function')desc=window.btGuDesc(name,sk);}catch(e){}
+    var h='<div class="vhead">蛊 虫 详 情 · '+esc(name)+'</div>'+
+      '<div class="vrow">转数 <b>'+esc(rank)+' 转</b>　真元消耗 <b>'+esc(sk.真元||0)+'</b>　冷却 <b>'+esc(sk.冷却||0)+'</b> 回合</div>'+
+      '<div class="vrow">词条：'+esc((sk.词条||[]).join('、')||'（无）')+'</div>'+
+      '<div class="vrow">'+esc(desc|| (sk.效果原文||'本蛊暂无更多描述'))+'</div>'+
+      '<button class="mini" id="bvBack">返回战斗页</button>';
+    show('detail',h);
+  }
+  function bind(p){
+    if(!p)return;
+    var b=p.querySelector('#bvBack');if(b)b.onclick=back;
+    var r=p.querySelector('#bvRest');if(r)r.onclick=function(){
+      try{window.QM_OFFLINE.intent({type:'battle_action',act:'rest',rest:true,attack:false,seq:[]});}catch(e){}
+      back();};
+  }
+  var _show=show;
+  show=function(name,html){_show(name,html);bind(pane());};
+  window.QM_BATTLE_VIEW={
+    tab:function(q,btn){
+      /* 只处理本轮要求的三页；flee 交回 qm3aJs 原「离开战斗」 */
+      if(q==='fight'){back();return true;}
+      if(q==='rest'){viewRest();return true;}
+      if(q==='bag'){viewBag();return true;}
+      if(q==='detail'){viewDetail(GU||'月光蛊');return true;}
+      return false;
+    },
+    detail:function(n){viewDetail(n);},
+    back:back,
+    state:function(){return {view:V,gu:GU,alt:!!(left()&&left().classList.contains('qm-view-alt')),
+                             pane:!!document.getElementById('qmBattlePane')};}
+  };
+  /* 点蛊卡 / 技能 → 整块切成详情界面（事件委托，不覆盖 actPanelBuild 的选中 onclick） */
+  document.addEventListener('click',function(e){
+    if(!document.body||!document.body.classList.contains('qm-battle'))return;
+    var g=e.target&&e.target.closest?e.target.closest('.gsk[data-gu]'):null;
+    if(!g||!left()||!left().contains(g))return;
+    viewDetail(g.getAttribute('data-gu'));
+  },false);
+  /* 无常驻循环：离开战斗 / 开新战斗时由 QM_OFFLINE 主动调 back() 复位视图，
+     与 0.4「空闲停帧、不常驻耗电」口径一致。 */
+})();
+</script>
 
 </body>
 </html>

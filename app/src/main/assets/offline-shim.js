@@ -183,10 +183,13 @@
 
   /* ---------- 自测调参表：所有「想改的数值」先在这里试，结论再回流 ---------- */
   var T = window.QM_OFFLINE_TUNING = {
-    hitFlashMs:      120,   // 点击 / 命中反馈闪烁
-    cameraShakeMs:   180,   // 镜头轻震时长
-    moveAnimMs:      220,   // 地块移动动效
-    attackWindupMs:  260,   // 技能前摇（结论项，不代表线上裁决）
+    hitFlashMs:      120,   // 命中闪（沿用联机基准）
+    cameraShakeMs:   180,   // 镜头轻震（沿用联机基准）
+    moveAnimMs:      220,   // 旧整段时长字段：保留兼容，0.7 起移动改按格计算
+    moveStepMs:      150,   // 0.15 秒 / 格；总时长 = 格数 × 150ms，逐格插值
+    battleRoundMs:   1400,  // 每回合窗口：7 个事件帧摊开到可看清，不再一回合闪完
+    floatTextMs:     1100,  // 伤害飘字可读停留（与 CSS 动画时长同源）
+    attackWindupMs:  260,   // 出手前摇（联机基准值；0.7 起真正喂进战斗层）
     comboWindowMs:   420,   // 连击判定窗口
     dropCurve:       [1.00, 0.72, 0.50, 0.34],  // 掉落曲线（结论项）
     artBase:         'art/',
@@ -520,7 +523,13 @@
     }
     stopMove();                              // 打断上一次移动
     A.from = from; A.to = to; A.path = path;
-    A.duration = Math.max(60, +T.moveAnimMs || 220);
+    /* offline-0.7：0.15 秒 / 格。总时长 = (格数-1) × moveStepMs，逐格插值；
+       长路径不封顶，按格数线性累加，跨 3~5 格能数出逐格过程。
+       animFrames / frameIntervalMs / posFrom / posTo 诊断字段保持原样。 */
+    var stepMs = Math.max(16, +T.moveStepMs || 150);
+    var steps = Math.max(1, (path && path.length ? path.length - 1 : 1));
+    A.moveStepMs = stepMs; A.moveSteps = steps;
+    A.duration = steps * stepMs;
     A.startTs = Date.now(); A.animFrames = 0; A.frameTs = [];
     A.running = true;
     fxFlash(Math.max(16, +T.hitFlashMs || 120));
@@ -938,6 +947,75 @@
       }
     };
   }
+
+  /* ================= offline-0.7：战斗层特效消费 =================
+     0.6 的 fxFlash / fxShake / fxWindup 只作用于 #mapGrid，进入 qm-battle 后
+     #mapGrid 被 CSS 隐藏 → 战斗里看不见命中闪 / 抖动，且 attackWindupMs 从没
+     被本地战斗 handler 调用，报告里恒为 0。这里统一在【战斗帧发生器】出口消费：
+     同一份事件帧既进 frameSummary，也驱动 #fightCard 上的类名与飘字，
+     逐项 bool 写进 fxConsumed 供 Bug 报告核验。 */
+  function fxConsumedFresh() {
+    return { windup:false, floatText:false, hitFlash:false,
+             cameraShake:false, lowHpBurst:false };
+  }
+  function fxClass(fc, name, ms, cssVar) {
+    if (!fc || !fc.classList) return;
+    try {
+      if (cssVar) fc.style.setProperty(cssVar, ms + 'ms');
+      fc.classList.remove(name);
+      void fc.offsetWidth;                 /* 强制重排，保证同回合内可重播 */
+      fc.classList.add(name);
+      setTimeout(function () { try { fc.classList.remove(name); } catch (e) { } }, ms);
+    } catch (e) { }
+  }
+  function battleFloatText(sum, fms) {
+    if (typeof document === 'undefined' || !document.body || !document.createElement) return;
+    var anchor = null;
+    try {
+      anchor = document.querySelector('#btEnemyRow .bt-card') ||
+               document.getElementById('btEnemyRow') ||
+               document.getElementById('fightCard');
+    } catch (e) { }
+    var r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+    if (!r) return;
+    var heal = !(+sum.damage > 0);
+    var f = document.createElement('div');
+    f.className = 'bt-float ' + (heal ? 'heal' : 'dmg');
+    f.textContent = heal ? '+气血' : ('-' + (+sum.damage || 0));
+    try { f.style.setProperty('--qm-float-ms', fms + 'ms'); } catch (e) { }
+    f.style.left = ((r.left || 0) + (r.width || 120) / 2) + 'px';
+    f.style.top = ((r.top || 0) + 30) + 'px';
+    try { document.body.appendChild(f); } catch (e) { return; }
+    setTimeout(function () { try { if (f.remove) f.remove(); } catch (e) { } }, fms);
+  }
+  function consumeBattleFx(ev, sum) {
+    var L = localState();
+    if (!L.fxConsumed || typeof L.fxConsumed !== 'object') L.fxConsumed = fxConsumedFresh();
+    var F = L.fxConsumed, fc = null;
+    try { fc = document.getElementById('fightCard'); } catch (e) { }
+    var wms = Math.max(16, +T.attackWindupMs || 260);
+    var hms = Math.max(16, +T.hitFlashMs || 120);
+    var sms = Math.max(16, +T.cameraShakeMs || 180);
+    var fms = Math.max(200, +T.floatTextMs || 1100);
+    if (ev === 'action') {
+      A.fx.windupMs = wms;                 /* ← tuningConsumed.attackWindupMs 不再是 0 */
+      F.windup = true;
+      fxClass(fc, 'qm-battle-windup', wms, '--qm-windup-ms');
+    } else if (ev === 'damage') {
+      A.fx.flashMs = hms; A.fx.shakeMs = sms;
+      F.hitFlash = true; F.cameraShake = true; F.floatText = true;
+      fxClass(fc, 'qm-battle-flash', hms, '--qm-flash-ms');
+      fxClass(fc, 'qm-battle-shake', sms, '--qm-shake-ms');
+      battleFloatText(sum, fms);
+    } else if (ev === 'enemy_hp' || ev === 'settle') {
+      var mx = +sum.enemyMax || 1, hp = +sum.enemyHp || 0;
+      if (hp > 0 && hp / mx <= 0.3) {      /* 残血爆发：敌方 ≤30% 触发 */
+        F.lowHpBurst = true;
+        fxClass(fc, 'qm-battle-lowhp', 620, null);
+      }
+    }
+  }
+
   /** 本地帧发生器公开入口：只把同形帧交给既有渲染入口，绝不建连接 / 发请求。 */
   function emitBattleFrame(frame) {
     if (!frame || frame.type !== 'snapshot') return false;
@@ -958,14 +1036,16 @@
     };
     L.frameSummary.push(sum);
     if (L.frameSummary.length > 200) L.frameSummary.shift();
+    /* offline-0.7：事件帧在战斗层同步消费特效（逐项 bool 记账） */
+    try { consumeBattleFx(of.event || '', sum); } catch (e) { }
     return true;
   }
 
-  /* ---- 220ms rAF 窗口：逐帧喂回，窗口结束立即停帧（沿用 0.4 补间口径） ----
+  /* ---- battleRoundMs rAF 窗口：逐帧喂回，窗口结束立即停帧（沿用 0.4 补间口径） ----
      独立 BATTLE_ANIM，不写 A.history / A.last，保证移动动画诊断一字不污染。 */
   var BA = window.QM_BATTLE_ANIM = {
     running: false, animFrames: 0, frameTs: [], frameIntervalMs: 0,
-    durationMs: 220, history: [], last: null, stoppedIdle: true
+    durationMs: 1400, history: [], last: null, stoppedIdle: true
   };
   function battleWindow(events, onDone) {
     var L = localState();
@@ -977,9 +1057,10 @@
       return;
     }
     cancelBattleWindow();
-    var duration = Math.max(60, +T.moveAnimMs || 220);
+    /* offline-0.7：每回合独立窗口，7 个事件帧摊到 1400ms 内逐帧可见 */
+    var duration = Math.max(240, +T.battleRoundMs || 1400);
     BA.running = true; BA.animFrames = 0; BA.frameTs = []; BA.durationMs = duration;
-    BA.stoppedIdle = false;
+    BA.battleRoundMs = duration; BA.stoppedIdle = false;
     var t0 = (window.performance && performance.now) ? performance.now() : Date.now();
     var total = events.length, sent = 0, id = null;
     function nowMs() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
@@ -987,12 +1068,14 @@
       if (A.hidden) { finishBattleWindow(true, onDone); return; }
       var now = nowMs(), prog = Math.min(1, (now - t0) / Math.max(1, duration));
       BA.animFrames++; BA.frameTs.push(now);
-      var want = Math.min(total, Math.max(sent + 1, Math.ceil(easeInOut(prog) * total)));
+      /* offline-0.7：7 个事件帧按窗口时间摊开，窗口跑满 battleRoundMs 才收尾；
+         不再用 sent>=total 提前退出（那会把一回合压成 6 帧一闪而过）。 */
+      var want = Math.min(total, Math.max(1, Math.ceil(easeInOut(prog) * total)));
       while (sent < want) {
         var e = events[sent++];
         emitBattleFrame(battleFrame(e.event, e.state, e));
       }
-      if (prog >= 1 || sent >= total) { finishBattleWindow(false, onDone); return; }
+      if (prog >= 1) { finishBattleWindow(false, onDone); return; }
       id = window.requestAnimationFrame ? window.requestAnimationFrame(step) : setTimeout(step, 16);
     }
     id = window.requestAnimationFrame ? window.requestAnimationFrame(step) : setTimeout(step, 16);
@@ -1115,6 +1198,10 @@
     };
     L.battlePhase = 'in_battle'; L.battleRounds = 0;
     L.frameSummary = []; L.skillCd = {}; L.lastSettlement = null;
+    L.fxConsumed = fxConsumedFresh();
+    /* 与 frameSummary 同口径：开新战斗清空战斗窗口历史，不再混入上一场时间戳 */
+    try { if (window.QM_BATTLE_ANIM) window.QM_BATTLE_ANIM.history.length = 0; } catch (e) { }
+    try { if (window.QM_BATTLE_VIEW && window.QM_BATTLE_VIEW.back) window.QM_BATTLE_VIEW.back(); } catch (e) { }
     L.playerBase = contractSnapshot();          /* 初始基准对照表：与战斗帧同契约 */
     st.player.fight = battleFight({ round: 1, hp: hp, zy: +st.player.zhenyuan || 50,
       enemyHp: mob.hp, progressMe: 8, progressEnemy: 6, waiting: true,
@@ -1141,6 +1228,7 @@
   }
   function battleLeave() {
     var L = localState(), st = S.state;
+    try { if (window.QM_BATTLE_VIEW && window.QM_BATTLE_VIEW.back) window.QM_BATTLE_VIEW.back(); } catch (e) { }
     if (!st || !st.player) return true;
     var b = L.battle;
     L.lastSettlement = {
@@ -1569,7 +1657,7 @@
       if (o.type === 'codex_query') {
         emitFrame(codexFrame(o), 0);        // 图鉴：直接给本地 152 条立绘数据
       } else if (o.type === 'move_path' && o.r != null && o.c != null) {
-        moveLocal(+o.r, +o.c);              // rAF 逐格补间 → 220ms 内多帧可见过程
+        moveLocal(+o.r, +o.c);              // rAF 逐格补间 → 格数 ×150ms 内多帧可见过程
       } else if (LOCAL.handle(o)) {
         /* offline-0.5：NPC / 悬赏 / 战斗 / 开窍 / 其余交互全部本地 handler 接管，
            弹面板、结算、写存档，不依赖任何服务端帧下发。 */
@@ -1631,7 +1719,11 @@
                 localContent: (function () {
                   try {
                     var LC = localState(), PT = (S.state && S.state.player.task) || null;
-                    return { boardTotal: LOCAL_BOARD.length,
+                    var doneN = 0;
+                     LOCAL_BOARD.forEach(function (x) { if (LC.completed[x.id]) doneN++; });
+                     return { boardTotal: LOCAL_BOARD.length,
+                              boardAvailable: LOCAL_BOARD.length - doneN,
+                              boardCompleted: doneN,
                              completed: Object.keys(LC.completed).length,
                              taskId: PT ? PT.id : null, taskDone: PT ? !!PT.done : false,
                              kaiDone: LC.kaiDone, battle: !!LC.battle,
@@ -1672,11 +1764,22 @@
                 animPathLen: L.pathLen || 0,
                 animAborted: !!L.aborted,
                 animHistory: A.history.slice(),
-                tuningConsumed: {
-                  moveAnimMs: A.duration, hitFlashMs: A.fx.flashMs,
-                  cameraShakeMs: A.fx.shakeMs, attackWindupMs: A.fx.windupMs
-                },
-                diagnostics: diag,
+                                 tuningConsumed: {
+                   moveAnimMs: A.duration, moveStepMs: +T.moveStepMs || 150,
+                   moveSteps: A.moveSteps || 0,
+                   hitFlashMs: A.fx.flashMs, cameraShakeMs: A.fx.shakeMs,
+                   attackWindupMs: A.fx.windupMs,
+                   battleRoundMs: (window.QM_BATTLE_ANIM && window.QM_BATTLE_ANIM.battleRoundMs) || +T.battleRoundMs || 1400,
+                   floatTextMs: +T.floatTextMs || 1100
+                 },
+                 /* offline-0.7：三项节奏参数 + 特效逐项 bool */
+                 battleRoundMs: (window.QM_BATTLE_ANIM && window.QM_BATTLE_ANIM.battleRoundMs) || +T.battleRoundMs || 1400,
+                 floatTextMs: +T.floatTextMs || 1100,
+                 fxConsumed: (function () {
+                   try { return Object.assign(fxConsumedFresh(), localState().fxConsumed || {}); }
+                   catch (e) { return fxConsumedFresh(); }
+                 })(),
+                 diagnostics: diag,
                 note: '本机导出；不含设备标识符，需由测试者手动回传给项目方' },
         bugs: BUGS.slice(),
         recent_log: S.log.slice(-60),
