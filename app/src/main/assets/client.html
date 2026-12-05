@@ -4217,10 +4217,11 @@ html body #qmOfflineBar.qm-bar-folded{
   left:auto !important;top:auto !important;right:8px !important;bottom:52px !important;
   width:auto !important;min-width:104px !important;max-width:min(200px,60vw) !important;
   max-height:none !important}
-/* 展开态也贴右下；只有用户主动拖动过（pinned）才使用其自定义位置 */
-html body #qmOfflineBar{right:8px !important;bottom:52px !important;z-index:60 !important}
-html body #qmOfflineBar.qm-bar-pinned:not(.qm-bar-folded){
-  right:auto !important;bottom:auto !important}
+/* offline-0.6：真机报告显示展开态 330×259 @x462 y49 仍压住 mapGrid 右侧与 miniWrap。
+   统一所有状态贴右下：!important 覆盖拖动写入的 inline left/top，展开也不再遮挡地图。 */
+html body #qmOfflineBar{
+  left:auto !important;top:auto !important;right:8px !important;bottom:52px !important;
+  z-index:60 !important;max-width:min(330px,46vw) !important}
 /* 【大地图画布】显示时按容器重算，clientWidth/Height 不再为 0 */
 html body #bigMap.on #bmCanvas{
   display:block !important;min-height:200px !important;min-width:320px !important}
@@ -4335,8 +4336,10 @@ html body.qm-phase-kai #kaiScroll{height:110px !important}
         </div>
         <div id="track"></div>
         <div id="actPanel" style="margin-top:8px"></div>
-        <div style="margin-top:7px"><button class="mini" id="btnFight">开始闯关</button>
-          <button class="mini" id="btnFightLeave">离开战斗</button></div>
+        <!-- offline-0.6：战斗态报告入口（进入战斗、跑完至少 2 回合后点它导出第三份报告） -->
+        <div style="margin-top:7px" id="fightCardTail"><button class="mini" id="btnFight">开始闯关</button>
+          <button class="mini" id="btnFightLeave">离开战斗</button>
+          <button class="mini" id="btnBattleReport" type="button">导出战斗态报告</button></div>
       </div>
     </div>
 
@@ -4352,7 +4355,8 @@ html body.qm-phase-kai #kaiScroll{height:110px !important}
   </div>
 </div>
 
-<!-- offline-0.5：refineBar 常驻隐藏 stub。原先 DOM 不存在（报告里 display:missing），
+<!-- offline-0.6：战斗走原 #fightCard / #btStage 面板（A 类），不再弹简版 modal。
+     offline-0.5：refineBar 常驻隐藏 stub。原先 DOM 不存在（报告里 display:missing），
      renderRefineBar() 在 !running 分支静默 return；现在容器在、非炼化态只隐藏不删除。 -->
 <div id="refineBar" style="display:none" aria-hidden="true"></div>
 <div id="miniWrap" title="点击放大地图">

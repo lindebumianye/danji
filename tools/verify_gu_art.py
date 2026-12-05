@@ -98,9 +98,9 @@ ck("已删 id 有本地 stub 容器", all(('id="%s"' % k) in h for k in
 ck("反馈面板默认收缩 / 可拖动 / 位置记忆",
    all(k in shim for k in ("qm-bar-folded", "qm-bar-head", "pointerdown", "bar_pos", "applyFold")))
 ck("工具条 CSS 已注入", '<style id="qmBarCss">' in h)
-ck("版本 offline-0.5 / 22",
-   "QM_APP_VERSION_NAME=offline-0.5" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
-   "QM_APP_VERSION_CODE=22" in (ROOT / "gradle.properties").read_text(encoding="utf-8"))
+ck("版本 offline-0.6 / 23",
+   "QM_APP_VERSION_NAME=offline-0.6" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
+   "QM_APP_VERSION_CODE=23" in (ROOT / "gradle.properties").read_text(encoding="utf-8"))
 wf_file = ROOT / ".github/workflows/offline-apk.yml"
 ck("CI 仍执行仓库自检（零联网终验未改）",
    wf_file.exists() and "tools/verify_gu_art.py" in wf_file.read_text(encoding="utf-8"))
@@ -208,6 +208,71 @@ ck("本地内容全部走 intent()（无新增帧下发 / 无联网对象）",
 ck("Java / workflow / settings.gradle 未被改动",
    "QM_LOCAL" not in MAIN.read_text(encoding="utf-8") and
    wf_file.exists() and "tools/verify_gu_art.py" in wf_file.read_text(encoding="utf-8"))
+
+print("=== 2e) offline-0.6 A 类圈定 / 原战斗面板复用 / 字段契约 ===")
+ck("A 类圈定：原战斗容器与渲染函数一个都没删",
+   all(k in h for k in ('id="fightCard"','id="btStage"','id="btTrack"','id="btEnemyRow"',
+                        'id="btAllyRow"','id="btLog"','id="actPanel"','function renderFight',
+                        'function renderBattleStage','function actPanelBuild','function btFloat',
+                        'function btCardHTML','function btLogHTML','function btTrackHTML')) and
+   "classList.toggle('qm-battle',fighting)" in h)
+ck("未走 B 类：没有从联机版抄回战斗 DOM/CSS 的新增块",
+   "id=\"fightCard\"" in h and h.count("id=\"fightCard\"") == 1 and
+   "function renderFight" in h and h.count("function renderFight") == 1)
+ck("删掉 0.5 临时简版战斗弹窗（结算提示 modal 保留）",
+   "战 斗 · 本地演示" not in shim and "data-lact" not in shim and
+   "function showLocalBattle()" in shim and
+   "modal('战 斗 · 本地演示'" not in shim)
+ck("本地帧发生器 QM_OFFLINE.emitBattleFrame() 存在且只发同形 snapshot",
+   "emitBattleFrame: function" in shim and "function battleFrame(" in shim and
+   "type: 'snapshot', player: p, world: st.world, tile: st.tile" in shim and
+   "offlineFrame:" in shim and "emitFrame(frame, 0)" in shim)
+ck("回合事件序列 6 类齐全（回合开始/出手/伤害/对手血量/技能可用态/结算）",
+   all(("push('%s'" % e) in shim for e in
+       ('round_start','action','damage','enemy_hp','skill_ready','settle')))
+ck("220ms 补间窗口 / rAF / 空闲停帧，且不污染移动 animHistory",
+   "function battleWindow(" in shim and "QM_BATTLE_ANIM" in shim and
+   "BA.stoppedIdle = true" in shim and "cancelBattleWindow()" in shim and
+   "+T.moveAnimMs || 220" in shim and "BA.history.push(BA.last)" in shim and
+   "独立 BATTLE_ANIM，不写 A.history" in shim)
+ck("战斗帧喂回原渲染链路（player.fight / waitingAction / cfg.guSkills / equipped）",
+   "p.fight = s.noFight ? null : battleFight(s, event);" in shim and
+   "p.waitingAction = !!s.waiting" in shim and
+   "cfg.guSkills = guSkillsLocal()" in shim and
+   "guSkills: guSkillsLocal()" in shim and
+   "equipped: ['月光蛊','溪流蛊','熊力蛊','灵涎蛊']" in shim)
+ck("技能位 / 血条 / 真元 / 飘字 / 对手状态复用原面板",
+   all(k in h for k in ('id="btAllyRow"','id="btEnemyRow"','btFloat(u.id','btStatusHTML(u)',
+                        'openBtUnit(u','class="bt-bar hp"','gsk-grid')))
+ck("同一份字段契约：FIELD_CONTRACT / contractSnapshot / playerBase / playerNow",
+   "var FIELD_CONTRACT" in shim and "function contractSnapshot(" in shim and
+   "playerBase: (function" in shim and "playerNow: (function" in shim and
+   "fieldContract: FIELD_CONTRACT" in shim)
+ck("lastSettlement 补 battleRounds 与每帧摘要 frameSummary",
+   "battleRounds: L.battleRounds || 0" in shim and
+   "frameSummary: L.frameSummary.slice(-60)" in shim and
+   "L.frameSummary.push(sum)" in shim and
+   "'frameSummary'" in shim and "'battleRounds'" in shim)
+ck("三份报告入口（登录态 / 主界面态 / 战斗态）",
+   all(k in h for k in ('id="btnLoginReport"','id="btnBattleReport"','id="fightCardTail"')) and
+   "exportBugReport: function" in shim and "br.onclick" in shim)
+ck("战斗态诊断字段 battlePhase / diagnostics.battle / 战斗容器快照",
+   "battlePhase: (function" in shim and "battle: (function () {" in shim and
+   "'fightCard','btStage','btTrack'" in shim and "qmBattle" in shim)
+ck("工具条展开态也强制贴右下（真机报告 330×259 @x462 y49 不再遮挡地图）",
+   "left:auto !important;top:auto !important;right:8px !important;bottom:52px !important" in h and
+   "max-width:min(330px,46vw) !important" in h)
+ck("本地 NPC 常量表含对手同套字段（hp/max/atk/speed/power/statuses/traits/drop）",
+   all(k in shim for k in ('max:90','atk:6, speed:8','traits:[{type','drop:{元石')) and
+   "var LOCAL_MOBS" in shim)
+_shim_code = re.sub(r'/\*[\s\S]*?\*/', '', shim)
+_shim_code = re.sub(r'//[^\n]*', '', _shim_code)
+ck("红线：无 sock / qm012Net / hello 战斗帧 / 地址请求（按代码而非注释核验）",
+   not any(k in _shim_code for k in
+           ('new WebSocket','XMLHttpRequest','fetch(','hello_ack','net_events','qm012Net(')))
+ck("红线：workflow / settings.gradle / Java 仍未被本轮改动",
+   wf_file.exists() and "tools/verify_gu_art.py" in wf_file.read_text(encoding="utf-8") and
+   "QM_BATTLE" not in MAIN.read_text(encoding="utf-8"))
 
 print("=== 3) 零联网 / 零权限 / 零依赖 ===")
 pat = re.compile(

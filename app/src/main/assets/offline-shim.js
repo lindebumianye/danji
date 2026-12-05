@@ -14,6 +14,12 @@
  *   ⑥ offline-0.5 修复：登录/主界面明确视图切换、删重复登录横幅、人物面板按钮可见、
  *      工具条冷启动强制折叠、本地玩法内容（NPC/悬赏/战斗/开窍）全部走 intent()、
  *      移动不再渲染屏中日志（window.onerror / 资源失败 / animHistory 采集照旧）。
+ *   ⑦ offline-0.6 修复（A 类）：原战斗容器与渲染函数全在，只是没有帧序列喂进去。
+ *      删掉临时简版 modal，补 QM_OFFLINE.emitBattleFrame() 本地帧发生器，把回合结算
+ *      拆成 6 类事件（回合开始/出手/伤害/对手血量/技能可用态/结算），以与联机版
+ *      type:'snapshot' + player.fight 同形的对象逐帧喂回 renderFight / renderBattleStage /
+ *      actPanelBuild / btFloat；220ms rAF 窗口内跑、空闲停帧；字段契约 / playerBase /
+ *      playerNow / lastSettlement(battleRounds + frameSummary) 同源。不恢复任何网络帧。
  *
  *   ⚠ 本地快照是「自测桩」，不是线上裁决复刻：战斗结果 / 掉落 / 境界推进
  *     不按线上规则运算。数值结论须在正式工程复验，回流时只回结论不搬代码。
@@ -60,7 +66,9 @@
       var ids = ['login','world','kai','mapGrid','panel','tilebar','miniWrap',
                  'qmOfflineBar','refineBar','cxDetail','modal','log','mapTitle',
                  'tbName','tbDesc','status','bigMap','btnBag','btnCodex','btnStone',
-                 'btnKaiLocal','btnLoginReport'];
+                 'btnKaiLocal','btnLoginReport','fightCard','btStage','btTrack',
+                 'btEnemyRow','btAllyRow','btLog','actPanel','fightStat','btnFight',
+                 'btnFightLeave','btnBattleReport'];
       return ids.map(function (id) {
         var e = null; try { e = document.getElementById(id); } catch (x) { }
         if (!e) return { id: id, exists: false, display: 'missing', w: 0, h: 0 };
@@ -132,6 +140,17 @@
         viewState: document.body ? document.body.className : '',
         phase: (window.me && window.me.phase) || 'login',
         kaiActive: !!window.QM_LOCAL_KAI_ACTIVE,
+        /* offline-0.6：战斗态报告能直接证明原面板被复用 */
+        battle: (function () {
+          var ba = window.QM_BATTLE_ANIM || {}, fc = null;
+          try { fc = document.getElementById('fightCard'); } catch (x) { }
+          return { running: !!ba.running, stoppedIdle: ba.stoppedIdle !== false,
+                   animFrames: ba.animFrames || 0, frameIntervalMs: ba.frameIntervalMs || 0,
+                   durationMs: ba.durationMs || 0, history: (ba.history || []).slice(),
+                   fightCardOn: !!(fc && fc.classList.contains('on')),
+                   qmBattle: !!(document.body && document.body.classList.contains('qm-battle')),
+                   playerFight: !!(window.me && window.me.fight) };
+        })(),
         earlyStartedAt: e ? e.startedAt : 0,
         earlyErrors: e ? (e.errors || []).slice() : [],
         earlyRejections: e ? (e.rejections || []).slice() : [],
@@ -254,7 +273,10 @@
         realm: '一转·初窍', aptitude: '乙等', power: 12, speed: 10,
         talentRate: 0.012, expBuffDays: 0, wineActive: false,
         gender: '男', village: '青茅山', lp: ['凡人', '蛊师'],
-        hp: 100, hpMax: 100, zhenyuan: 50, zhenyuanMax: 50,
+         hp: 100, hpMax: 100, zhenyuan: 50, zhenyuanMax: 50,
+        /* offline-0.6：原战斗面板 actPanelBuild / btCardHTML 需要的契约字段 */
+        zhuan: 1, equipped: ['月光蛊','溪流蛊','熊力蛊','灵涎蛊'],
+        fight: null, waitingAction: false, skillCd: {},
         exp: 0, expNeed: 100, stones: 0, merit: 0, leftYears: 60,
         seaRatio: 0.12, qiaoCap: 1, kai: {}, dead: false, canLevel: false,
         bag: [], inventory: {}, guStock: {}, codexSeen: [],
@@ -288,8 +310,8 @@
              encounterRates: { normal: 0.40, boss: 0.15, bamboo: { '竹林': 0.25 } },
              kaiDotAdvanceMax: 1, kaiDotAdvancePerStep: 1,
              markColors: { '资源': '#e8c46a', '危险': '#e0685f', '任务': '#6fa8dc', '其他': '#9aa39b' },
-             mobPlaces: {}, placeTileMap: {}, places: {}, shopItems: {},
-             worldCols: cols, worldRows: rows },
+              mobPlaces: {}, placeTileMap: {}, places: {}, shopItems: {},
+             guSkills: guSkillsLocal(), worldCols: cols, worldRows: rows },
       board: {}, viewport: vp
     };
   }
@@ -306,6 +328,14 @@
               !Array.isArray(o.player.board.items)) o.player.board = null;
           if (o.player.task && !o.player.task.id) o.player.task = null;
           if (!o.local) o.local = defaultLocal();
+          /* offline-0.6 迁移：旧存档没有战斗契约字段，补齐后原面板才画得出技能位 */
+          if (!Array.isArray(o.player.equipped) || !o.player.equipped.length)
+            o.player.equipped = ['月光蛊','溪流蛊','熊力蛊','灵涎蛊'];
+          if (typeof o.player.zhuan !== 'number') o.player.zhuan = 1;
+          if (!('fight' in o.player)) o.player.fight = null;
+          if (!('waitingAction' in o.player)) o.player.waitingAction = false;
+          if (!o.player.skillCd || typeof o.player.skillCd !== 'object') o.player.skillCd = {};
+          if (!o.cfg.guSkills || !o.cfg.guSkills.length) o.cfg.guSkills = guSkillsLocal();
           if (o.tuning) for (var k in o.tuning) if (k in T) T[k] = o.tuning[k];
           return;
         }
@@ -613,7 +643,14 @@
       kai: { round: 0, step: 0, results: [], picked: -1, done: false },
       kaiDone: false,
       moveTrace: [],            // 内部轨迹，只进 Bug 报告，不渲染到屏幕
-      intentTrace: []           // 内部轨迹，只进 Bug 报告，不渲染到屏幕
+      intentTrace: [],          // 内部轨迹，只进 Bug 报告，不渲染到屏幕
+      /* offline-0.6：战斗字段契约 / 基准 / 每帧摘要，全部只进本机报告与存档 */
+      battlePhase: 'idle',      // idle | in_battle | settled
+      battleRounds: 0,
+      frameSummary: [],
+      playerBase: null,
+      lastSettlement: null,
+      skillCd: {}               // 技能冷却（本地契约字段）
     };
   }
   /* 本地悬赏任务表：8 条，含描述 / 目标 / 奖励 / 完成态字段。
@@ -652,9 +689,29 @@
       适合:'一转初窍', 合理化:'押送类委托', 战斗怪:'醉汉',
       奖励元石:16, 奖励功绩:5, 经验:22, 状态:'可接' }
   ];
+  /* offline-0.6：本地 NPC 常量表（规则与数值仍全部本地，不搬服务端裁决）。
+     max/atk/speed/statuses/traits/drop 与原战斗面板 btCardHTML / openBtUnit 字段同源。 */
+  /* 血量按「至少能跑 4~6 回合」设置：验收要求进入战斗后跑完 ≥2 回合再导报告，
+     0.5 的 36 血两回合就打完了，报告导出时已结算，无法证明战斗面板在场。
+     规则与数值仍全部本地常量表，不搬服务端裁决。 */
   var LOCAL_MOBS = [
-    { name:'野猪', hp:36, atk:6 }, { name:'野猪王', hp:60, atk:9 },
-    { name:'竹叶青', hp:30, atk:5 }, { name:'山匪', hp:45, atk:8 }
+    { name:'野猪', hp:90, max:90, atk:6, speed:8, power:6,
+      statuses:{}, traits:[{type:'charge',name:'拱撞'}], shield:0, drop:{元石:3,经验:12,材料:'兽肉×1'} },
+    { name:'野猪王', hp:140, max:140, atk:9, speed:10, power:9,
+      statuses:{}, traits:[{type:'charge',name:'狂奔'},{type:'hp_threshold',name:'残血爆发'}], shield:4,
+      drop:{元石:8,经验:24,材料:'兽骨×2'} },
+    { name:'竹叶青', hp:72, max:72, atk:5, speed:14, power:5,
+      statuses:{}, traits:[{type:'on_hit_status',name:'中毒'}], shield:0, drop:{元石:2,经验:10,材料:'蛇胆×1'} },
+    { name:'山匪', hp:108, max:108, atk:8, speed:11, power:8,
+      statuses:{}, traits:[{type:'multi',name:'连击'}], shield:2, drop:{元石:5,经验:18,材料:'粗布×1'} }
+  ];
+  /* 本地技能表：4 只原稿 1 转蛊，engine.js 的 GU_SKILLS / canCastGu 均返回可用。
+     actPanelBuild() 直接消费 cfg.guSkills + me.equipped + E.canCastGu(n,me.zhuan)。 */
+  var BATTLE_SKILLS = [
+    { name:'月光蛊', cost:50, cooldown:1 },
+    { name:'溪流蛊', cost:40, cooldown:1 },
+    { name:'熊力蛊', cost:30, cooldown:2 },
+    { name:'灵涎蛊', cost:30, cooldown:1 }
   ];
   var LOCAL_TALENTS = [
     { name:'甲等 · 元海充盈', sea:0.18, rate:0.018 },
@@ -673,6 +730,12 @@
     if (!Array.isArray(L.moveTrace)) L.moveTrace = [];
     if (!Array.isArray(L.intentTrace)) L.intentTrace = [];
     if (typeof L.kaiDone !== 'boolean') L.kaiDone = false;
+    if (typeof L.battlePhase !== 'string') L.battlePhase = L.battle ? 'in_battle' : 'idle';
+    if (typeof L.battleRounds !== 'number') L.battleRounds = 0;
+    if (!Array.isArray(L.frameSummary)) L.frameSummary = [];
+    if (!L.playerBase) L.playerBase = null;
+    if (!L.lastSettlement) L.lastSettlement = null;
+    if (!L.skillCd || typeof L.skillCd !== 'object') L.skillCd = {};
     return L;
   }
   function traceLocal(arr, o, cap) {
@@ -715,88 +778,450 @@
     });
   }
 
-  /* ---------- 本地战斗：弹面板 → 回合结算 → 写本机存档 ---------- */
+
+  /* ================= offline-0.6 · A 类修法：本地战斗帧发生器 =================
+     圈定结论：原战斗容器（#fightCard / #btStage / #btTrack / #actPanel / #btEnemyRow
+     / #btAllyRow / #btLog / #track）与渲染函数（renderFight / renderBattleStage /
+     actPanelBuild / btCardHTML / btFloat / btLogHTML / btTrackHTML / openBtUnit）
+     全都在当前 client.html 里，一个字节都没被删。历史联机版服务端战斗帧就是
+     m.type==='snapshot'，战斗状态挂在 player.fight；0.5 的本地 handler 从没构造过
+     player.fight，而是用 modal() 弹了临时简版，所以原面板收不到帧序列 → 面板简陋、
+     血条/真元/技能/伤害飘字/对手状态全看不见。故走 A，不执行 B（不从联机版抄 DOM）。
+
+     本模块只做「本地帧发生器」：构造与联机版同形的 {type:'snapshot', player, world,
+     tile, cfg, board, viewport} 对象，把 player.fight 填齐，逐帧交给既有
+     window.QM_RENDER_FRAME → render() → renderFight()/renderBattleStage()。
+     不创建任何连接对象、不恢复 sock / qm012Net / hello / pong / net_events /
+     任何地址请求；附加的 offline 诊断字段不参与既有渲染分支。 */
+
+  /* ---- 同一份字段契约：战斗帧、playerBase / playerNow / lastSettlement、
+         Bug 报告、验收对照表全部由 contractSnapshot() 与这份清单生成 ---- */
+  var FIELD_CONTRACT = {
+    edition: 'offline-0.6',
+    me: ['hp','hpMax','zhenyuan','zhenyuanMax','power','speed','zhuan',
+         'equipped','skills','skillCd','waitingAction','progress.me'],
+    opponent: ['name','hp','max','atk','speed','power','shield','statuses',
+               'traits','skills','progress.e1'],
+    battle: ['kind','round','battleRounds','units','logs','skillReady',
+             'damage','taken','drop','waitingAction'],
+    settlement: ['battleRounds','frameSummary','damage','taken','drop','win','ts'],
+    note: '联机版 snapshot.player.fight 字段同形；单机无真实对手玩家，opponent 用本地 NPC 常量表填充'
+  };
+
+  function guSkillsLocal() {
+    var out = [];
+    try {
+      var G = (window.ENGINE && window.ENGINE.GU_SKILLS) || {};
+      for (var k in G) if (G.hasOwnProperty(k)) out.push(k);
+    } catch (e) { }
+    BATTLE_SKILLS.forEach(function (x) { if (out.indexOf(x.name) < 0) out.push(x.name); });
+    return out;
+  }
+  function equippedLocal() {
+    var p = (S.state && S.state.player) || {};
+    if (Array.isArray(p.equipped) && p.equipped.length) return p.equipped.slice();
+    return BATTLE_SKILLS.map(function (x) { return x.name; });
+  }
+  function skillsLocal() {
+    var cd = localState().skillCd || {}, p = (S.state && S.state.player) || {};
+    return equippedLocal().map(function (n) {
+      var meta = null;
+      BATTLE_SKILLS.forEach(function (x) { if (x.name === n) meta = x; });
+      var sk = null;
+      try { sk = (window.ENGINE && window.ENGINE.GU_SKILLS) ? window.ENGINE.GU_SKILLS[n] : null; } catch (e) { }
+      return { name: n, cost: sk && sk.真元 ? sk.真元 : (meta ? meta.cost : 0),
+               cooldown: +cd[n] || 0, ready: (+cd[n] || 0) <= 0,
+               rank: sk && sk.转数 ? sk.转数 : 1,
+               canCast: (function () {
+                 try { return window.ENGINE && window.ENGINE.canCastGu ?
+                   !!window.ENGINE.canCastGu(n, +p.zhuan || 1) : true; } catch (e) { return true; }
+               })() };
+    });
+  }
+  /** playerBase / playerNow / 战斗帧 me 侧字段：唯一来源。 */
+  function contractSnapshot(state) {
+    var st = S.state || {}, p = st.player || {}, L = localState(), b = L.battle;
+    var s = state || {};
+    var enemyHp = s.enemyHp != null ? s.enemyHp : (b ? b.hp : 0);
+    var enemyMax = b ? b.hpMax : 0;
+    var mob = (b && b.mob) || LOCAL_MOBS[0];
+    return {
+      hp: Math.max(0, Math.round(s.hp != null ? s.hp : (+p.hp || 100))),
+      hpMax: Math.max(1, +p.hpMax || 100),
+      zhenyuan: Math.max(0, Math.round(s.zy != null ? s.zy : (+p.zhenyuan || 50))),
+      zhenyuanMax: Math.max(1, +p.zhenyuanMax || 50),
+      power: +p.power || 12, speed: +p.speed || 10, zhuan: +p.zhuan || 1,
+      equipped: equippedLocal(), skills: skillsLocal(),
+      skillCd: Object.assign({}, L.skillCd || {}),
+      waitingAction: !!s.waiting,
+      progress: { me: +s.progressMe || 0, e1: +s.progressEnemy || 0 },
+      opponent: {
+        name: b ? b.enemy : (mob.name || '—'),
+        hp: Math.max(0, Math.round(enemyHp)), max: Math.max(1, enemyMax || mob.max || 1),
+        atk: mob.atk || 0, speed: mob.speed || 0, power: mob.power || mob.atk || 0,
+        shield: mob.shield || 0, statuses: Object.assign({}, mob.statuses || {}),
+        traits: (mob.traits || []).slice(), skills: [{ name:'扑击', cost:0, cooldown:0, ready:true }]
+      },
+      battleRounds: L.battleRounds || 0,
+      damage: +s.damage || 0, taken: +s.taken || 0, drop: s.drop || null,
+      battlePhase: L.battlePhase || 'idle'
+    };
+  }
+
+  /* ---- 战斗单位与同形 snapshot 帧 ---- */
+  function battleUnits(state) {
+    var p = (S.state && S.state.player) || {}, L = localState(), b = L.battle || {};
+    var s = state || {}, cd = L.skillCd || {};
+    var mob = b.mob || LOCAL_MOBS[0];
+    var meHp = Math.max(0, Math.round(s.hp != null ? s.hp : (+p.hp || 100)));
+    var eHp = Math.max(0, Math.round(s.enemyHp != null ? s.enemyHp : (b.hp || 0)));
+    var ally = {
+      id: 'me', me: true, name: p.nick || '自测蛊师',
+      hp: meHp, max: Math.max(1, +p.hpMax || 100),
+      atk: +p.power || 12, power: +p.power || 12, speed: +p.speed || 10,
+      zy: Math.max(0, Math.round(s.zy != null ? s.zy : (+p.zhenyuan || 50))),
+      zyMax: Math.max(1, +p.zhenyuanMax || 50),
+      shield: 0, statuses: Object.assign({}, s.statuses || {}),
+      traits: [], cooldowns: Object.assign({}, cd),
+      skills: skillsLocal()
+    };
+    var enemy = {
+      id: 'e1', me: false, name: b.enemy || mob.name,
+      hp: eHp, max: Math.max(1, b.hpMax || mob.max || 1),
+      atk: mob.atk || 0, power: mob.power || mob.atk || 0, speed: mob.speed || 0,
+      zy: 0, zyMax: 1, shield: mob.shield || 0,
+      statuses: Object.assign({}, mob.statuses || {}),
+      traits: (mob.traits || []).slice(), cooldowns: {},
+      skills: [{ name:'扑击', cost:0, cooldown:0, ready:true }]
+    };
+    return [ally, enemy];
+  }
+  function battleFight(state, event) {
+    var s = state || {}, L = localState(), b = L.battle || {};
+    var us = battleUnits(s), pr = { me: +s.progressMe || 0, e1: +s.progressEnemy || 0 };
+    var ready = skillsLocal().filter(function (x) { return x.ready && x.canCast; })
+                             .map(function (x) { return x.name; });
+    return {
+      kind: b.kind || 'arena', units: us, progress: pr,
+      logs: (s.logs || []).slice(-40), round: +s.round || 1,
+      battleRounds: L.battleRounds || 0,
+      skillReady: ready, damage: +s.damage || 0, taken: +s.taken || 0,
+      drop: s.drop || null, win: !!s.win,
+      waitingAction: !!s.waiting, localEvent: String(event || ''),
+      fieldContract: FIELD_CONTRACT.edition
+    };
+  }
+  /** 与联机版服务端帧同形：type/player/world/tile/cfg/board/viewport。
+      仅追加 offline 诊断字段（既有 QM_RENDER_FRAME 分支不消费，不参与渲染）。 */
+  function battleFrame(event, state, meta) {
+    var st = S.state || {}, p = {}, cfg = {}, k;
+    for (k in st.player) p[k] = st.player[k];
+    for (k in st.cfg) cfg[k] = st.cfg[k];
+    var s = state || {};
+    p.hp = Math.max(0, Math.round(s.hp != null ? s.hp : (+st.player.hp || 100)));
+    p.zhenyuan = Math.max(0, Math.round(s.zy != null ? s.zy : (+st.player.zhenyuan || 50)));
+    p.power = +st.player.power || 12; p.speed = +st.player.speed || 10;
+    p.zhuan = +st.player.zhuan || 1;
+    p.equipped = equippedLocal();
+    p.skillCd = Object.assign({}, localState().skillCd || {});
+    p.waitingAction = !!s.waiting;
+    p.fight = s.noFight ? null : battleFight(s, event);
+    cfg.guSkills = guSkillsLocal();
+    return {
+      type: 'snapshot', player: p, world: st.world, tile: st.tile,
+      cfg: cfg, board: boardFrame(), viewport: st.viewport, offline: true,
+      /* 诊断附加：不参与既有渲染分支，仅用于 Bug 报告 / 每帧摘要核验 */
+      offlineFrame: {
+        event: String(event || ''), seq: (meta && meta.seq) || 0,
+        round: +s.round || 1, ts: Date.now(), local: true,
+        contract: FIELD_CONTRACT.edition
+      }
+    };
+  }
+  /** 本地帧发生器公开入口：只把同形帧交给既有渲染入口，绝不建连接 / 发请求。 */
+  function emitBattleFrame(frame) {
+    if (!frame || frame.type !== 'snapshot') return false;
+    emitFrame(frame, 0);
+    var L = localState(), of = frame.offlineFrame || {}, f = frame.player && frame.player.fight;
+    var u0 = f && f.units && f.units[0], u1 = f && f.units && f.units[1];
+    var sum = {
+      seq: of.seq || L.frameSummary.length + 1, event: of.event || '',
+      round: of.round || 1, ts: of.ts || Date.now(),
+      hp: u0 ? u0.hp : 0, hpMax: u0 ? u0.max : 0,
+      zhenyuan: u0 ? u0.zy : 0, zhenyuanMax: u0 ? u0.zyMax : 0,
+      power: u0 ? u0.power : 0, speed: u0 ? u0.speed : 0,
+      enemy: u1 ? u1.name : '', enemyHp: u1 ? u1.hp : 0, enemyMax: u1 ? u1.max : 0,
+      damage: f ? f.damage : 0, taken: f ? f.taken : 0,
+      waiting: !!(frame.player && frame.player.waitingAction),
+      skillReady: f ? (f.skillReady || []).slice() : [],
+      drop: f ? f.drop : null, battleRounds: L.battleRounds || 0
+    };
+    L.frameSummary.push(sum);
+    if (L.frameSummary.length > 200) L.frameSummary.shift();
+    return true;
+  }
+
+  /* ---- 220ms rAF 窗口：逐帧喂回，窗口结束立即停帧（沿用 0.4 补间口径） ----
+     独立 BATTLE_ANIM，不写 A.history / A.last，保证移动动画诊断一字不污染。 */
+  var BA = window.QM_BATTLE_ANIM = {
+    running: false, animFrames: 0, frameTs: [], frameIntervalMs: 0,
+    durationMs: 220, history: [], last: null, stoppedIdle: true
+  };
+  function battleWindow(events, onDone) {
+    var L = localState();
+    if (!A.privacyOk || A.hidden || !events || !events.length) {
+      /* 未同意隐私 / 页面隐藏：不发 rAF，同步落最后一帧后直接结束 */
+      for (var q = 0; q < events.length; q++)
+        emitBattleFrame(battleFrame(events[q].event, events[q].state, events[q]));
+      finishBattleWindow(true, onDone);
+      return;
+    }
+    cancelBattleWindow();
+    var duration = Math.max(60, +T.moveAnimMs || 220);
+    BA.running = true; BA.animFrames = 0; BA.frameTs = []; BA.durationMs = duration;
+    BA.stoppedIdle = false;
+    var t0 = (window.performance && performance.now) ? performance.now() : Date.now();
+    var total = events.length, sent = 0, id = null;
+    function nowMs() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
+    function step() {
+      if (A.hidden) { finishBattleWindow(true, onDone); return; }
+      var now = nowMs(), prog = Math.min(1, (now - t0) / Math.max(1, duration));
+      BA.animFrames++; BA.frameTs.push(now);
+      var want = Math.min(total, Math.max(sent + 1, Math.ceil(easeInOut(prog) * total)));
+      while (sent < want) {
+        var e = events[sent++];
+        emitBattleFrame(battleFrame(e.event, e.state, e));
+      }
+      if (prog >= 1 || sent >= total) { finishBattleWindow(false, onDone); return; }
+      id = window.requestAnimationFrame ? window.requestAnimationFrame(step) : setTimeout(step, 16);
+    }
+    id = window.requestAnimationFrame ? window.requestAnimationFrame(step) : setTimeout(step, 16);
+    BA._id = id;
+  }
+  function cancelBattleWindow() {
+    if (BA._id != null) {
+      try { if (window.cancelAnimationFrame) window.cancelAnimationFrame(BA._id); } catch (e) { }
+      try { clearTimeout(BA._id); } catch (e) { }
+      BA._id = null;
+    }
+  }
+  function finishBattleWindow(aborted, onDone) {
+    cancelBattleWindow();
+    var iv = [], i, sum = 0;
+    for (i = 1; i < BA.frameTs.length; i++) { iv.push(BA.frameTs[i] - BA.frameTs[i - 1]); sum += iv[i - 1]; }
+    BA.frameIntervalMs = iv.length ? Math.round(sum / iv.length * 10) / 10 : 0;
+    BA.running = false; BA.stoppedIdle = true;
+    BA.last = { type:'battle', animFrames: BA.animFrames, durationMs: BA.durationMs,
+                frameIntervalMs: BA.frameIntervalMs, aborted: !!aborted, ts: Date.now() };
+    BA.history.push(BA.last); if (BA.history.length > 8) BA.history.shift();
+    if (onDone) onDone(!!aborted);
+  }
+
+  /* ---- 回合事件序列：回合开始 / 出手 / 伤害 / 对手血量 / 技能可用态 / 结算 ----
+     每帧自带完整 state 快照，帧内容与 frameSummary 一一对应。 */
+  function battleRoundEvents(o) {
+    var L = localState(), b = L.battle, st = S.state, p = st.player;
+    if (!b || !p) return [];
+    var seq = Array.isArray(o.seq) ? o.seq : [];
+    var rest = !!o.rest, attack = o.attack !== false;
+    var round = b.round;
+    var dmg = rest ? 0 : (14 + ((round * 3) % 7) + seq.length * 6 + (attack ? 0 : -4));
+    if (dmg < 0) dmg = 0;
+    var taken = Math.max(1, (b.mob.atk || 6) - (rest ? 6 : 0));
+    var hp0 = Math.max(1, +p.hp || 100), e0 = Math.max(0, b.hp);
+    var hp1 = rest ? Math.min(+p.hpMax || 100, hp0 + 6) : Math.max(1, hp0 - taken);
+    var e1 = Math.max(0, e0 - dmg);
+    var zy0 = +p.zhenyuan || 50, zy1 = rest ? Math.min(+p.zhenyuanMax || 50, zy0 + 10)
+      : Math.max(0, zy0 - (seq.length ? seq.length * 8 : 4));
+    var win = e1 <= 0;
+    var drop = win ? Object.assign({}, b.mob.drop || {}) : null;
+    var base = [];
+    /* 冷却递减；本回合释放的蛊置冷却 */
+    var cd = Object.assign({}, L.skillCd || {});
+    for (var k in cd) if (cd[k] > 0) cd[k]--;
+    seq.forEach(function (n) {
+      var meta = null; BATTLE_SKILLS.forEach(function (x) { if (x.name === n) meta = x; });
+      cd[n] = meta ? meta.cooldown : 1;
+    });
+    L.skillCd = cd;
+    var logs = (b.log || []).slice(-30);
+    function push(event, s, note) {
+      base.push({ event: event, seq: base.length + 1, note: note,
+                  state: Object.assign({
+                    round: round, hp: hp0, zy: zy0, enemyHp: e0,
+                    progressMe: 0, progressEnemy: 0, waiting: false,
+                    damage: 0, taken: 0, drop: null, win: false,
+                    logs: logs.slice(), skillReady: [], statuses: {}
+                  }, s) });
+    }
+    push('round_start', { progressMe: 8, progressEnemy: 6,
+      logs: logs.concat(['第 ' + round + ' 回合 · 行动轨道开始']), waiting: false });
+    push('action', { progressMe: 34, progressEnemy: 22,
+      logs: logs.concat(['第 ' + round + ' 回合 · 行动轨道开始',
+        rest ? '你选择调息，回复气血与真元' : ('你出手' + (seq.length ? '：' + seq.join('、') : '') + (attack ? ' + 普攻' : ''))]),
+      waiting: false });
+    push('damage', { hp: hp1, zy: zy1, enemyHp: e1, damage: dmg, taken: taken,
+      progressMe: 62, progressEnemy: 48,
+      logs: logs.concat(['第 ' + round + ' 回合 · 行动轨道开始',
+        rest ? '你选择调息，回复气血与真元' : ('你出手' + (seq.length ? '：' + seq.join('、') : '') + (attack ? ' + 普攻' : '')),
+        '造成 ' + dmg + ' 伤害，受到 ' + taken + ' 伤害']),
+      waiting: false });
+    push('enemy_hp', { hp: hp1, zy: zy1, enemyHp: e1, damage: dmg, taken: taken,
+      progressMe: 78, progressEnemy: 66,
+      logs: logs.concat(['第 ' + round + ' 回合 · 行动轨道开始',
+        rest ? '你选择调息，回复气血与真元' : ('你出手' + (seq.length ? '：' + seq.join('、') : '') + (attack ? ' + 普攻' : '')),
+        '造成 ' + dmg + ' 伤害，受到 ' + taken + ' 伤害',
+        b.enemy + ' 气血 ' + e1 + ' / ' + b.hpMax]),
+      waiting: false });
+    var ready = skillsLocal().filter(function (x) { return x.ready && x.canCast; }).map(function (x) { return x.name; });
+    push('skill_ready', { hp: hp1, zy: zy1, enemyHp: e1, damage: dmg, taken: taken,
+      progressMe: 92, progressEnemy: 84, waiting: false,
+      logs: logs.concat(['第 ' + round + ' 回合 · 行动轨道开始',
+        rest ? '你选择调息，回复气血与真元' : ('你出手' + (seq.length ? '：' + seq.join('、') : '') + (attack ? ' + 普攻' : '')),
+        '造成 ' + dmg + ' 伤害，受到 ' + taken + ' 伤害',
+        b.enemy + ' 气血 ' + e1 + ' / ' + b.hpMax,
+        '技能可用：' + (ready.length ? ready.join('、') : '全部冷却中')]),
+      statuses: {} });
+    push('settle', { hp: hp1, zy: zy1, enemyHp: e1, damage: dmg, taken: taken,
+      progressMe: 100, progressEnemy: 100, waiting: !win, win: win, drop: drop,
+      logs: logs.concat(['第 ' + round + ' 回合 · 行动轨道开始',
+        rest ? '你选择调息，回复气血与真元' : ('你出手' + (seq.length ? '：' + seq.join('、') : '') + (attack ? ' + 普攻' : '')),
+        '造成 ' + dmg + ' 伤害，受到 ' + taken + ' 伤害',
+        b.enemy + ' 气血 ' + e1 + ' / ' + b.hpMax,
+        '技能可用：' + (ready.length ? ready.join('、') : '全部冷却中'),
+        win ? ('结算：' + b.enemy + ' 已击退，掉落 ' + JSON.stringify(drop)) : '结算：进入下一回合']),
+      statuses: {} });
+    return { events: base, result: {
+      hp: hp1, zy: zy1, enemyHp: e1, damage: dmg, taken: taken,
+      win: win, drop: drop, round: round, cd: cd
+    } };
+  }
+
+  /* ---------- 本地战斗：原面板帧驱动（0.6 起不再弹简版 modal） ----------
+     进入战斗只在 player 上挂 fight + 发 round_start 帧，既有 setInterval(160ms)
+     会自动加 body.qm-battle，联机版原战斗面板（#fightCard.on 全屏 grid）原样出现。 */
   function startLocalBattle(src, kind) {
     var L = localState(), st = S.state;
     if (!st || !st.player) return;
     var n = Math.abs((st.tile.r || 0) + (st.tile.c || 0) + L.moveTrace.length);
     var mob = LOCAL_MOBS[n % LOCAL_MOBS.length];
     if (kind === 'arena' || /野猪王/.test(String(kind || ''))) mob = LOCAL_MOBS[1];
+    var hp = Math.max(1, +st.player.hp || 100);
     L.battle = {
-      enemy: mob.name, hp: mob.hp, hpMax: mob.hp, atk: mob.atk,
-      myHp: Math.max(1, +st.player.hp || 100), round: 1, source: src || 'npc',
+      enemy: mob.name, hp: mob.hp, hpMax: mob.max || mob.hp, mob: mob,
+      myHp: hp, round: 1, source: src || 'npc',
+      kind: (src === 'task_event_start' ? 'task' : (kind === 'arena' ? 'arena' : 'npc')),
       taskId: (st.player.task && st.player.task.id) || null, log: []
     };
+    L.battlePhase = 'in_battle'; L.battleRounds = 0;
+    L.frameSummary = []; L.skillCd = {}; L.lastSettlement = null;
+    L.playerBase = contractSnapshot();          /* 初始基准对照表：与战斗帧同契约 */
+    st.player.fight = battleFight({ round: 1, hp: hp, zy: +st.player.zhenyuan || 50,
+      enemyHp: mob.hp, progressMe: 8, progressEnemy: 6, waiting: true,
+      logs: ['第 1 回合 · ' + mob.name + ' 挡在前面，行动轨道开始'] }, 'round_start');
+    st.player.waitingAction = true;
     saveState();
-    showLocalBattle();
+    /* 首帧：回合开始（同形 snapshot，逐帧喂回原渲染函数） */
+    emitBattleFrame(battleFrame('round_start', {
+      round: 1, hp: hp, zy: +st.player.zhenyuan || 50, enemyHp: mob.hp,
+      progressMe: 8, progressEnemy: 6, waiting: true,
+      logs: ['第 1 回合 · ' + mob.name + ' 挡在前面，行动轨道开始']
+    }, { seq: 1 }));
   }
+  /** 重新把行动面板喂一帧（技能可用态），不重建 DOM、不弹 modal。 */
   function showLocalBattle() {
-    var L = localState(), b = L.battle;
+    var L = localState(), b = L.battle, st = S.state;
+    if (!b || !st || !st.player) return;
+    emitBattleFrame(battleFrame('skill_ready', {
+      round: b.round, hp: Math.max(1, +st.player.hp || 100),
+      zy: +st.player.zhenyuan || 50, enemyHp: Math.max(0, b.hp),
+      progressMe: 92, progressEnemy: 84, waiting: true,
+      logs: (b.log || []).slice(-20).concat(['轮到你行动 · 技能位已刷新'])
+    }, { seq: L.frameSummary.length + 1 }));
+  }
+  function battleLeave() {
+    var L = localState(), st = S.state;
+    if (!st || !st.player) return true;
+    var b = L.battle;
+    L.lastSettlement = {
+      battleRounds: L.battleRounds || 0, frameSummary: L.frameSummary.slice(-60),
+      damage: 0, taken: 0, drop: null, win: false, cancelled: true, ts: Date.now()
+    };
+    L.battle = null; L.battlePhase = 'settled';
+    st.player.fight = null; st.player.waitingAction = false;
+    saveState(); renderFrame(0);      /* 同形 snapshot 清 fight → 原面板自动收起 */
+    localModal('战 斗', '<div class="kv">已撤退，未产生结算。</div>' +
+      '<div style="margin-top:8px"><button class="mini" data-lclose>知道了</button></div>', bindClose);
+    return true;
+  }
+  function settleBattle(res) {
+    var L = localState(), st = S.state, b = L.battle;
     if (!b) return;
-    var tail = b.log.length ? '<span style="color:var(--dim)">' +
-      escLocal(b.log.slice(-3).join(' ／ ')) + '</span>' : '点「攻击」推进回合，胜利后可回悬赏榜交差。';
-    var h = '<div class="kv" style="font-size:11px;line-height:1.8">' +
-      '第 <b>' + b.round + '</b> 回合 · 敌方 <b>' + escLocal(b.enemy) +
-      '</b> 气血 <b>' + b.hp + '/' + b.hpMax + '</b><br>' +
-      '我方气血 <b>' + b.myHp + '/' + S.state.player.hpMax +
-      '</b> · 本地演示战斗（无服务端裁决、不联网）<br>' + tail + '</div>' +
+    var tid = b.taskId;
+    if (st.player.task && st.player.task.id === tid) {
+      st.player.task.done = true;
+      if (st.player.task.event) st.player.task.event.done = true;
+    }
+    st.player.exp = (+st.player.exp || 0) + 12;
+    st.player.stones = (+st.player.stones || 0) + ((res.drop && res.drop.元石) || 0);
+    st.player.fight = null; st.player.waitingAction = false;
+    L.battle = null; L.battlePhase = 'settled';
+    L.lastSettlement = {
+      battleRounds: L.battleRounds || 0, frameSummary: L.frameSummary.slice(-60),
+      damage: res.damage, taken: res.taken, drop: res.drop, win: true, ts: Date.now()
+    };
+    saveState(); renderFrame(0);
+    var win = '<div class="kv" style="font-size:11px;line-height:1.9">战斗胜利 · <b>' +
+      escLocal(b.enemy) + '</b> 已击退（共 ' + L.battleRounds + ' 回合）。<br>' +
+      (tid ? '委托「' + escLocal((st.player.task && st.player.task.name) || '') +
+        '」已标记完成，回悬赏榜「提交并领取奖励」结算。<br>' : '') +
+      '伤害 ' + res.damage + ' · 承伤 ' + res.taken + ' · 掉落 ' +
+      escLocal(JSON.stringify(res.drop || {})) + '<br>结算已写入本机存档。</div>' +
       '<div style="margin-top:9px;display:flex;gap:6px;flex-wrap:wrap">' +
-      '<button class="mini" data-lact="attack">攻 击</button>' +
-      '<button class="mini" data-lact="defend">防 御</button>' +
-      '<button class="mini" data-lact="flee">撤 退</button>' +
-      '<button class="mini" data-lact="close">关 闭</button>' +
-      '<button class="mini" data-lboard>打开悬赏榜</button></div>';
-    localModal('战 斗 · 本地演示', h, function (box) {
-      box.querySelectorAll('[data-lact]').forEach(function (x) {
-        x.onclick = function () {
-          window.QM_OFFLINE.intent({ type:'battle_action', act:x.getAttribute('data-lact') });
-        };
-      });
-      var bd = box.querySelector('[data-lboard]');
-      if (bd) bd.onclick = function () { window.QM_OFFLINE.intent({ type:'bounty_open' }); };
+      '<button class="mini" data-lclose>知道了</button>' +
+      '<button class="mini" data-lreport>导出战斗态报告</button>' +
+      (tid ? '<button class="mini" data-lopen>打开悬赏榜</button>' : '') + '</div>';
+    localModal('战 斗 结 算', win, function (box) {
+      bindClose(box);
+      var o = box.querySelector('[data-lopen]');
+      if (o) o.onclick = function () { window.QM_OFFLINE.intent({ type: 'bounty_open' }); };
+      var rp = box.querySelector('[data-lreport]');
+      if (rp) rp.onclick = function () { api.exportBugReport(); };
     });
   }
-  function localBattleAction(act) {
+  /** 一次行动 = 6 类事件序列，220ms rAF 窗口逐帧喂回；窗口结束停帧。 */
+  function localBattleAction(o) {
+    if (typeof o === 'string') o = { act: o };
+    if (!o || typeof o !== 'object') o = { act: 'attack' };
+    var act = String(o.act || (o.rest ? 'rest' : (o.seq && o.seq.length ? 'cast' : 'attack')));
     var L = localState(), b = L.battle, st = S.state;
-    if (!b) return true;
+    if (!b || !st || !st.player) return true;
     if (act === 'close') { if (window.closeModal) window.closeModal(); return true; }
-    if (act === 'flee') {
-      L.battle = null; saveState(); renderFrame(0);
-      localModal('战 斗', '<div class="kv">已撤退，未产生结算。</div>' +
-        '<div style="margin-top:8px"><button class="mini" data-lclose>知道了</button></div>', bindClose);
-      return true;
-    }
-    var dmg = act === 'defend' ? 6 : 14 + ((b.round * 3) % 7);
-    var taken = Math.max(1, b.atk - (act === 'defend' ? 4 : 0));
-    b.hp -= dmg; b.myHp -= taken;
-    b.log.push('你造成 ' + dmg + ' 伤害，受到 ' + taken + ' 伤害');
-    b.round++;
-    st.player.hp = Math.max(1, b.myHp);
-    if (b.hp <= 0) {
-      var tid = b.taskId;
-      L.battle = null;
-      if (st.player.task && st.player.task.id === tid) {
-        st.player.task.done = true;
-        if (st.player.task.event) st.player.task.event.done = true;
-      }
-      st.player.exp = (+st.player.exp || 0) + 12;
-      saveState(); renderFrame(0);
-      var win = '<div class="kv" style="font-size:11px;line-height:1.9">战斗胜利 · <b>' +
-        escLocal(b.enemy) + '</b> 已击退。<br>' +
-        (tid ? '委托「' + escLocal((st.player.task && st.player.task.name) || '') +
-          '」已标记完成，回悬赏榜「提交并领取奖励」结算。<br>' : '') +
-        '经验 +12 · 结算已写入本机存档（导出存档可带走）。</div>' +
-        '<div style="margin-top:9px;display:flex;gap:6px;flex-wrap:wrap">' +
-        '<button class="mini" data-lclose>知道了</button>' +
-        (tid ? '<button class="mini" data-lopen>打开悬赏榜</button>' : '') + '</div>';
-      localModal('战 斗 结 算', win, function (box) {
-        bindClose(box);
-        var o = box.querySelector('[data-lopen]');
-        if (o) o.onclick = function () { window.QM_OFFLINE.intent({ type:'bounty_open' }); };
-      });
-      return true;
-    }
-    saveState(); renderFrame(0); showLocalBattle();
+    if (act === 'flee' || act === 'leave') return battleLeave();
+    var R = battleRoundEvents(o), res = R.result;
+    if (!R.events.length) return true;
+    /* 先把权威值落到本地快照，后续每帧 state 自带完整数值快照 */
+    st.player.hp = res.hp; st.player.zhenyuan = res.zy;
+    b.hp = res.enemyHp; b.round = res.round + 1;
+    b.log = (b.log || []).concat(R.events[R.events.length - 1].state.logs.slice(-6));
+    L.battleRounds = res.round; L.skillCd = res.cd;
+    saveState();
+    battleWindow(R.events, function () {
+      if (res.win) { settleBattle(res); return; }
+      /* 未分胜负：补一帧 skill_ready，把行动面板（技能位/冷却）交回玩家 */
+      st.player.fight = battleFight({
+        round: b.round, hp: res.hp, zy: res.zy, enemyHp: res.enemyHp,
+        progressMe: 8, progressEnemy: 6, waiting: true,
+        logs: (b.log || []).slice(-20)
+      }, 'skill_ready');
+      st.player.waitingAction = true;
+      emitBattleFrame(battleFrame('skill_ready', {
+        round: b.round, hp: res.hp, zy: res.zy, enemyHp: res.enemyHp,
+        progressMe: 8, progressEnemy: 6, waiting: true,
+        logs: (b.log || []).slice(-20)
+      }, { seq: L.frameSummary.length + 1 }));
+      saveState();
+    });
     return true;
   }
 
@@ -1017,7 +1442,8 @@
         case 'battle_start':
         case 'task_event_start':
         case 'hidden_task':       startLocalBattle(ty, o.kind); return true;
-        case 'battle_action':     return localBattleAction(String(o.act || 'attack'));
+        case 'battle_action':     return localBattleAction(o);
+        case 'battle_leave':      return battleLeave();
         case 'kai_open':          return localKaiOpen();
         case 'kai_leave':         return localKaiLeave(true);
         case 'kaiqiao_hold':      return o.on === false ? true : localKaiStep();
@@ -1106,7 +1532,7 @@
 
   /* ---------- 纯本地意图分发（全局唯一 send 落点，无任何连接对象） ---------- */
   var api = window.QM_OFFLINE = {
-    version: 'offline-0.5',
+    version: 'offline-0.6',
     start: function () {
       /* 隐私门控「同意并进入」后才置 true；未同意时 QM_ANIM 一律不启动 rAF */
       A.privacyOk = true;
@@ -1166,6 +1592,22 @@
       toastLocal('本地现场已重置');
     },
     dump: function () { return store.dump(); },
+    /** offline-0.6：本地战斗帧发生器（A 类修法公开入口）。
+        只接受与联机版同形的 snapshot 帧，交给既有 QM_RENDER_FRAME，不建任何连接。 */
+    emitBattleFrame: function (frame) { return emitBattleFrame(frame); },
+    battleState: function () {
+      var L = localState(), st = S.state || {}, p = st.player || {};
+      return { version: 'offline-0.6', approach: 'A', battlePhase: L.battlePhase,
+               battleRounds: L.battleRounds, battle: L.battle ? {
+                 enemy: L.battle.enemy, hp: L.battle.hp, hpMax: L.battle.hpMax,
+                 round: L.battle.round, source: L.battle.source, kind: L.battle.kind } : null,
+               playerFight: !!p.fight, waitingAction: !!p.waitingAction,
+               fieldContract: FIELD_CONTRACT, frameSummary: L.frameSummary.slice(-20),
+               playerBase: L.playerBase, playerNow: contractSnapshot(),
+               lastSettlement: L.lastSettlement, anim: window.QM_BATTLE_ANIM || null };
+    },
+    battleSequence: function (o) { return battleRoundEvents(o || {}).events.map(function (x) {
+      return { seq: x.seq, event: x.event, note: x.note }; }); },
     /** 公测 Bug 报告：纯本机数据，导出后由测试者手动回传，不含任何设备标识符。 */
     bugReport: function () {
       var dev = {};
@@ -1193,9 +1635,34 @@
                              completed: Object.keys(LC.completed).length,
                              taskId: PT ? PT.id : null, taskDone: PT ? !!PT.done : false,
                              kaiDone: LC.kaiDone, battle: !!LC.battle,
+                             battlePhase: LC.battlePhase, battleRounds: LC.battleRounds,
+                             frameSummaryCount: LC.frameSummary.length,
                              moveTrace: LC.moveTrace.length, intentTrace: LC.intentTrace.length };
                   } catch (e) { return { error: String(e) }; }
                 })(),
+                /* offline-0.6：同一份字段契约（战斗帧 / 基准 / 当前值 / 结算） */
+                fieldContract: FIELD_CONTRACT,
+                playerBase: (function () {
+                  try { return localState().playerBase || contractSnapshot(); }
+                  catch (e) { return { error: String(e) }; }
+                })(),
+                playerNow: (function () {
+                  try { return contractSnapshot(); } catch (e) { return { error: String(e) }; }
+                })(),
+                lastSettlement: (function () {
+                  try { return localState().lastSettlement || null; }
+                  catch (e) { return null; }
+                })(),
+                battlePhase: (function () {
+                  try { return localState().battlePhase; } catch (e) { return 'idle'; }
+                })(),
+                frameSummary: (function () {
+                  try { return localState().frameSummary.slice(-60); } catch (e) { return []; }
+                })(),
+                battleAnimFrames: (window.QM_BATTLE_ANIM && window.QM_BATTLE_ANIM.animFrames) || 0,
+                battleFrameIntervalMs: (window.QM_BATTLE_ANIM && window.QM_BATTLE_ANIM.frameIntervalMs) || 0,
+                battleHistory: (window.QM_BATTLE_ANIM && window.QM_BATTLE_ANIM.history) ?
+                  window.QM_BATTLE_ANIM.history.slice() : [],
                 animFrames: L.animFrames || 0,
                 posFrom: L.posFrom || null,
                 posTo: L.posTo || null,
@@ -1534,6 +2001,8 @@
       if (lr) lr.onclick = function () { api.exportBugReport(); };
       var kb = document.getElementById('btnKaiLocal');
       if (kb) kb.onclick = function () { api.intent({ type: 'kai_open' }); };
+      var br = document.getElementById('btnBattleReport');
+      if (br) br.onclick = function () { api.exportBugReport(); };
     } catch (e) { }
   }
 
