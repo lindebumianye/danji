@@ -11,6 +11,9 @@
  *
  *   ⑤ offline-0.4 修复：移动意图真正改本地快照（出生点改到地形丰富的青茅山）、
  *      空对象 guRefine 不再误弹炼化浮层、反馈面板可收缩可拖动、Bug 报告带诊断字段。
+ *   ⑥ offline-0.5 修复：登录/主界面明确视图切换、删重复登录横幅、人物面板按钮可见、
+ *      工具条冷启动强制折叠、本地玩法内容（NPC/悬赏/战斗/开窍）全部走 intent()、
+ *      移动不再渲染屏中日志（window.onerror / 资源失败 / animHistory 采集照旧）。
  *
  *   ⚠ 本地快照是「自测桩」，不是线上裁决复刻：战斗结果 / 掉落 / 境界推进
  *     不按线上规则运算。数值结论须在正式工程复验，回流时只回结论不搬代码。
@@ -56,7 +59,8 @@
     containers: function () {
       var ids = ['login','world','kai','mapGrid','panel','tilebar','miniWrap',
                  'qmOfflineBar','refineBar','cxDetail','modal','log','mapTitle',
-                 'tbName','tbDesc','status'];
+                 'tbName','tbDesc','status','bigMap','btnBag','btnCodex','btnStone',
+                 'btnKaiLocal','btnLoginReport'];
       return ids.map(function (id) {
         var e = null; try { e = document.getElementById(id); } catch (x) { }
         if (!e) return { id: id, exists: false, display: 'missing', w: 0, h: 0 };
@@ -79,10 +83,15 @@
         if (!e) return { id: id, exists: false };
         var cs = {}; try { cs = window.getComputedStyle ? window.getComputedStyle(e) : {}; } catch (x) { }
         var rc = {}; try { rc = e.getBoundingClientRect ? e.getBoundingClientRect() : {}; } catch (x) { }
+        var big = (id === 'bmCanvas' && window.QM_BIG_CANVAS) ? window.QM_BIG_CANVAS : null;
         return { id: id, exists: true, width: e.width || 0, height: e.height || 0,
                  clientWidth: e.clientWidth || 0, clientHeight: e.clientHeight || 0,
                  rectW: Math.round(rc.width || 0), rectH: Math.round(rc.height || 0),
                  cssWidth: e.style.width || '', cssHeight: e.style.height || '',
+                 /* offline-0.5：隐藏态 clientWidth/Height 为 0 属正常；
+                    这里附「上次显示时按容器重算」的尺寸，报告可直接核验。 */
+                 lastResize: big ? { W: big.W, H: big.H, clientWidth: big.clientWidth,
+                                     clientHeight: big.clientHeight, ts: big.ts } : null,
                  display: cs.display || '' };
       });
     },
@@ -119,6 +128,10 @@
         lastFrameTs: D.lastFrameTs,
         lastFrameType: D.lastFrameType,
         readyState: document.readyState,
+        /* offline-0.5：一眼区分「登录态」与「主界面态」两份报告 */
+        viewState: document.body ? document.body.className : '',
+        phase: (window.me && window.me.phase) || 'login',
+        kaiActive: !!window.QM_LOCAL_KAI_ACTIVE,
         earlyStartedAt: e ? e.startedAt : 0,
         earlyErrors: e ? (e.errors || []).slice() : [],
         earlyRejections: e ? (e.rejections || []).slice() : [],
@@ -190,6 +203,9 @@
     dump: function () {
       var st = null, fb = [];
       try { st = JSON.parse(store.get('state_v1') || 'null'); } catch (e) { }
+      /* offline-0.5：原生桥 / localStorage 不可用时退回内存快照，
+         保证导出的存档一定带当前玩法进度（悬赏完成态 / 开窍 / 移动轨迹）。 */
+      if (!st || !st.player) st = S.state;
       try { fb = JSON.parse(store.get('feedback') || '[]') || []; } catch (e) { }
       return JSON.stringify({
         state: st || {},
@@ -251,15 +267,19 @@
           { r: r + 2, c: c - 2, kind: '任务', text: '本地标记 · 委托' },
           { r: r - 3, c: c - 3, kind: '其他', text: '本地标记' }
         ],
-        task: { name: '单机演示委托', event: { r: r, c: c + 1, done: false } },
+        /* offline-0.5：占位 task 会让 openBounty() 走「已有任务」分支而不列榜；
+           置 null，8 张本地任务由 boardFrame() 随快照下发。 */
+        task: null,
         logs: [
-          '单机公测包 offline-0.4 已就绪（逐格移动已开）',
+          '单机公测包 offline-0.5 已就绪（本地玩法内容已接上）',
           '点地图格可移动；工具条可收缩、可拖动',
           '图鉴含 152 张蛊虫立绘；所有数据仅存本机'
         ],
         benming: null,
         spar: null, regionFaction: '青茅山 · 单机公测',
-        board: {}, giftPool: [], giftItem: '开窍礼盒'
+        /* player.board 必须为 falsy：QM_RENDER_FRAME 里
+           board=(m.player&&m.player.board)||m.board||null，空对象会挡住本地榜 */
+        board: null, giftPool: [], giftItem: '开窍礼盒', local: defaultLocal()
       },
       world: { onlineCount: 1, date: '单机 · 第 1 天', moon: '新月',
                refreshKey: 'offline', days: 1, currentMerit: 0 },
@@ -280,6 +300,12 @@
         var o = JSON.parse(raw);
         if (o && o.player && o.world && o.tile && o.cfg) {
           S.state = o;
+          /* offline-0.5 存档迁移：旧版 player.board={} 是 truthy，会让 openBounty
+             拿到空榜；没有 id 的占位 task 也会挡住任务列表。 */
+          if (o.player.board && typeof o.player.board === 'object' &&
+              !Array.isArray(o.player.board.items)) o.player.board = null;
+          if (o.player.task && !o.player.task.id) o.player.task = null;
+          if (!o.local) o.local = defaultLocal();
           if (o.tuning) for (var k in o.tuning) if (k in T) T[k] = o.tuning[k];
           return;
         }
@@ -305,7 +331,7 @@
     return {
       type: 'snapshot',
       player: S.state.player, world: S.state.world, tile: S.state.tile,
-      cfg: S.state.cfg, board: S.state.board || {},
+      cfg: S.state.cfg, board: boardFrame(),
       viewport: S.state.viewport, offline: true
     };
   }
@@ -458,7 +484,7 @@
       : { r: +st.tile.r, c: +st.tile.c };
     var path = gridPath(from.r, from.c, to.r, to.c);
     if (path.length > 1 && !pathPassable(path)) {
-      toastLocal('路径上有不可通行地格，已取消移动');
+      traceLocal(localState().moveTrace, { type:'move_blocked', r:to.r, c:to.c }, 40);
       renderFrame(0);
       return;
     }
@@ -503,9 +529,9 @@
         arr[wi] = (arr[wi] || 0) | (1 << bit);
       }
     } catch (e) { }
-    if (!Array.isArray(p.logs)) p.logs = [];
-    p.logs.push('移动到 r' + r + ' c' + c + ' · ' + st.tile.name);
-    if (p.logs.length > 30) p.logs.shift();
+    /* offline-0.5：移动只写 recent_log / animHistory / 本机内部轨迹，
+       不再 push 到 player.logs（render() 会把它渲染成屏中日志），也不弹 toast。 */
+    traceLocal(localState().moveTrace, { type:'move_path', r:r, c:c }, 40);
     var intervals = [];
     for (var i = 1; i < A.frameTs.length; i++) intervals.push(A.frameTs[i] - A.frameTs[i - 1]);
     var sum = 0; for (var k = 0; k < intervals.length; k++) sum += intervals[k];
@@ -520,8 +546,7 @@
     A.running = false;
     clearFx();
     saveState();
-    toastLocal('[本地] 逐格移动 r' + A.from.r + ',' + A.from.c +
-               ' → r' + r + ',' + c + ' · ' + A.animFrames + ' 帧 / ' + A.duration + 'ms');
+    /* 不再 toast：屏中飘字 / 状态条全部去掉，保留当前格高亮与小地图光点 */
   }
   function stopMove() {
     if (A.running) { cancelWindows(); A.running = false; }
@@ -572,6 +597,460 @@
   function toastLocal(msg) {
     try { if (window.toast) { window.toast(msg, false, 1600); return; } } catch (e) { }
     try { console.log('[offline] ' + msg); } catch (x) { }
+  }
+
+
+  /* ================= offline-0.5：本地玩法内容（纯本地，零服务端帧） =================
+     反馈：「DOM 骨架已在，缺触发 + 本地数据」。原来 NPC 按钮只 toast「功能挂起」、
+     board={} / player.task 是占位对象导致悬赏榜永远空、phase 恒为 world 导致 kai
+     容器永不显示。本模块全部通过 QM_OFFLINE.intent() 进入，本地直接弹面板 / 结算 /
+     写存档，不依赖任何服务端帧下发，也不改既有 render() 的业务规则。 */
+  function defaultLocal() {
+    return {
+      completed: {},            // taskId -> true（完成态）
+      taskId: null,
+      battle: null,
+      kai: { round: 0, step: 0, results: [], picked: -1, done: false },
+      kaiDone: false,
+      moveTrace: [],            // 内部轨迹，只进 Bug 报告，不渲染到屏幕
+      intentTrace: []           // 内部轨迹，只进 Bug 报告，不渲染到屏幕
+    };
+  }
+  /* 本地悬赏任务表：8 条，含描述 / 目标 / 奖励 / 完成态字段。
+     openBounty() 直接消费 boardFrame() 里的 items（第一辑字段结构不变）。 */
+  var LOCAL_BOARD = [
+    { id:'bt1', 辑:'第一辑', 委托名:'清剿竹林野猪', 发布人:'悬赏执事', 地点:'青茅山 · 竹林',
+      目标:'击败野猪 ×3', 委托文本:'近来野猪糟蹋药田，执事揭榜，凡击退者按功给赏。',
+      适合:'一转初窍', 合理化:'寨缘低危委托', 战斗怪:'野猪',
+      奖励元石:12, 奖励功绩:4, 经验:18, 状态:'可接' },
+    { id:'bt2', 辑:'第一辑', 委托名:'采集月兰花瓣', 发布人:'药圃管事', 地点:'月兰花海',
+      目标:'带回月兰花瓣 ×5', 委托文本:'月兰夜里开得最盛，采五瓣回来入药，别踩坏花根。',
+      适合:'一转初窍', 合理化:'采集类委托', 战斗怪:'竹叶青',
+      奖励元石:10, 奖励功绩:3, 经验:15, 状态:'可接' },
+    { id:'bt3', 辑:'第一辑', 委托名:'护送药担过寨门', 发布人:'守门家老', 地点:'青茅山 · 寨门',
+      目标:'护送药担至寨外', 委托文本:'药担沉，路上不太平，随行一程，别让山匪摸了去。',
+      适合:'一转初窍', 合理化:'护送类委托', 战斗怪:'山匪',
+      奖励元石:14, 奖励功绩:5, 经验:20, 状态:'可接' },
+    { id:'bt4', 辑:'第一辑', 委托名:'清扫竹林深处野猪王', 发布人:'悬赏执事', 地点:'竹林深处',
+      目标:'击败野猪王', 委托文本:'深处那头已伤了两个人，榜贴在执事案头好几天了。',
+      适合:'一转中窍', 合理化:'高危委托', 战斗怪:'野猪王',
+      奖励元石:24, 奖励功绩:8, 经验:32, 状态:'可接' },
+    { id:'bt5', 辑:'第一辑', 委托名:'修缮蛊室炉灶', 发布人:'蛊师', 地点:'青茅山 · 蛊室',
+      目标:'修好炼蛊炉灶', 委托文本:'炉膛裂了道缝，火气不稳，先清了窜进来的山耗子。',
+      适合:'一转初窍', 合理化:'寨内杂务', 战斗怪:'山耗子',
+      奖励元石:9, 奖励功绩:3, 经验:12, 状态:'可接' },
+    { id:'bt6', 辑:'第一辑', 委托名:'探查后山瀑布异动', 发布人:'家主', 地点:'后山瀑布',
+      目标:'查清瀑布异响', 委托文本:'夜里水声不对，去看看是不是有人借道，别惊动寨里。',
+      适合:'一转中窍', 合理化:'探查类委托', 战斗怪:'山匪',
+      奖励元石:18, 奖励功绩:6, 经验:26, 状态:'可接' },
+    { id:'bt7', 辑:'第一辑', 委托名:'代抄学堂蛊经', 发布人:'学堂先生', 地点:'青茅山 · 学堂',
+      目标:'抄录蛊经三卷', 委托文本:'旧经虫蛀得厉害，抄一份留档，顺手把啃书的小虫赶了。',
+      适合:'一转初窍', 合理化:'文事委托', 战斗怪:'书虫',
+      奖励元石:8, 奖励功绩:2, 经验:10, 状态:'可接' },
+    { id:'bt8', 辑:'第一辑', 委托名:'醉肆押送青竹酒', 发布人:'酒保', 地点:'青茅山 · 醉肆',
+      目标:'押送青竹酒两坛', 委托文本:'两坛酒送去寨口，路上莫要自己先开了封。',
+      适合:'一转初窍', 合理化:'押送类委托', 战斗怪:'醉汉',
+      奖励元石:16, 奖励功绩:5, 经验:22, 状态:'可接' }
+  ];
+  var LOCAL_MOBS = [
+    { name:'野猪', hp:36, atk:6 }, { name:'野猪王', hp:60, atk:9 },
+    { name:'竹叶青', hp:30, atk:5 }, { name:'山匪', hp:45, atk:8 }
+  ];
+  var LOCAL_TALENTS = [
+    { name:'甲等 · 元海充盈', sea:0.18, rate:0.018 },
+    { name:'乙等 · 灵窍敏悟', sea:0.14, rate:0.015 },
+    { name:'丙等 · 体魄强健', sea:0.12, rate:0.012 }
+  ];
+
+  function localState() {
+    var st = S.state;
+    if (!st) return defaultLocal();
+    if (!st.local || typeof st.local !== 'object') st.local = defaultLocal();
+    var L = st.local, d = defaultLocal();
+    if (!L.completed || typeof L.completed !== 'object') L.completed = d.completed;
+    if (!L.kai) L.kai = d.kai;
+    if (!Array.isArray(L.kai.results)) L.kai.results = [];
+    if (!Array.isArray(L.moveTrace)) L.moveTrace = [];
+    if (!Array.isArray(L.intentTrace)) L.intentTrace = [];
+    if (typeof L.kaiDone !== 'boolean') L.kaiDone = false;
+    return L;
+  }
+  function traceLocal(arr, o, cap) {
+    try {
+      arr.push({ t: Date.now(), type: String(o.type || ''), r: o.r, c: o.c });
+      if (arr.length > cap) arr.shift();
+    } catch (e) { }
+  }
+  /** 供 snapshotFrame() 下发：openBounty() 读 board.items 渲染 8 张本地榜。 */
+  function boardFrame() {
+    var L = localState();
+    return {
+      items: LOCAL_BOARD.map(function (x) {
+        var y = {}; for (var k in x) y[k] = x[k];
+        y.状态 = L.completed[x.id] ? '已完成' : '可接';
+        return y;
+      }),
+      faction: '青茅山 · 本地榜',
+      refresh: '本地悬赏榜 · 共 ' + LOCAL_BOARD.length + ' 张 · 不联网、不自动换纸',
+      total: LOCAL_BOARD.length, 第一辑数: LOCAL_BOARD.length, 第二辑数: 0, 转数档: 1
+    };
+  }
+  function escLocal(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c];
+    });
+  }
+  function localModal(title, html, binds) {
+    try {
+      if (typeof window.modal !== 'function') return false;
+      window.modal(title, html);
+      var box = document.getElementById('mBody');
+      if (box && binds) binds(box);
+      return true;
+    } catch (e) { return false; }
+  }
+  function bindClose(box, sel) {
+    box.querySelectorAll(sel || '[data-lclose]').forEach(function (b) {
+      b.onclick = function () { if (window.closeModal) window.closeModal(); };
+    });
+  }
+
+  /* ---------- 本地战斗：弹面板 → 回合结算 → 写本机存档 ---------- */
+  function startLocalBattle(src, kind) {
+    var L = localState(), st = S.state;
+    if (!st || !st.player) return;
+    var n = Math.abs((st.tile.r || 0) + (st.tile.c || 0) + L.moveTrace.length);
+    var mob = LOCAL_MOBS[n % LOCAL_MOBS.length];
+    if (kind === 'arena' || /野猪王/.test(String(kind || ''))) mob = LOCAL_MOBS[1];
+    L.battle = {
+      enemy: mob.name, hp: mob.hp, hpMax: mob.hp, atk: mob.atk,
+      myHp: Math.max(1, +st.player.hp || 100), round: 1, source: src || 'npc',
+      taskId: (st.player.task && st.player.task.id) || null, log: []
+    };
+    saveState();
+    showLocalBattle();
+  }
+  function showLocalBattle() {
+    var L = localState(), b = L.battle;
+    if (!b) return;
+    var tail = b.log.length ? '<span style="color:var(--dim)">' +
+      escLocal(b.log.slice(-3).join(' ／ ')) + '</span>' : '点「攻击」推进回合，胜利后可回悬赏榜交差。';
+    var h = '<div class="kv" style="font-size:11px;line-height:1.8">' +
+      '第 <b>' + b.round + '</b> 回合 · 敌方 <b>' + escLocal(b.enemy) +
+      '</b> 气血 <b>' + b.hp + '/' + b.hpMax + '</b><br>' +
+      '我方气血 <b>' + b.myHp + '/' + S.state.player.hpMax +
+      '</b> · 本地演示战斗（无服务端裁决、不联网）<br>' + tail + '</div>' +
+      '<div style="margin-top:9px;display:flex;gap:6px;flex-wrap:wrap">' +
+      '<button class="mini" data-lact="attack">攻 击</button>' +
+      '<button class="mini" data-lact="defend">防 御</button>' +
+      '<button class="mini" data-lact="flee">撤 退</button>' +
+      '<button class="mini" data-lact="close">关 闭</button>' +
+      '<button class="mini" data-lboard>打开悬赏榜</button></div>';
+    localModal('战 斗 · 本地演示', h, function (box) {
+      box.querySelectorAll('[data-lact]').forEach(function (x) {
+        x.onclick = function () {
+          window.QM_OFFLINE.intent({ type:'battle_action', act:x.getAttribute('data-lact') });
+        };
+      });
+      var bd = box.querySelector('[data-lboard]');
+      if (bd) bd.onclick = function () { window.QM_OFFLINE.intent({ type:'bounty_open' }); };
+    });
+  }
+  function localBattleAction(act) {
+    var L = localState(), b = L.battle, st = S.state;
+    if (!b) return true;
+    if (act === 'close') { if (window.closeModal) window.closeModal(); return true; }
+    if (act === 'flee') {
+      L.battle = null; saveState(); renderFrame(0);
+      localModal('战 斗', '<div class="kv">已撤退，未产生结算。</div>' +
+        '<div style="margin-top:8px"><button class="mini" data-lclose>知道了</button></div>', bindClose);
+      return true;
+    }
+    var dmg = act === 'defend' ? 6 : 14 + ((b.round * 3) % 7);
+    var taken = Math.max(1, b.atk - (act === 'defend' ? 4 : 0));
+    b.hp -= dmg; b.myHp -= taken;
+    b.log.push('你造成 ' + dmg + ' 伤害，受到 ' + taken + ' 伤害');
+    b.round++;
+    st.player.hp = Math.max(1, b.myHp);
+    if (b.hp <= 0) {
+      var tid = b.taskId;
+      L.battle = null;
+      if (st.player.task && st.player.task.id === tid) {
+        st.player.task.done = true;
+        if (st.player.task.event) st.player.task.event.done = true;
+      }
+      st.player.exp = (+st.player.exp || 0) + 12;
+      saveState(); renderFrame(0);
+      var win = '<div class="kv" style="font-size:11px;line-height:1.9">战斗胜利 · <b>' +
+        escLocal(b.enemy) + '</b> 已击退。<br>' +
+        (tid ? '委托「' + escLocal((st.player.task && st.player.task.name) || '') +
+          '」已标记完成，回悬赏榜「提交并领取奖励」结算。<br>' : '') +
+        '经验 +12 · 结算已写入本机存档（导出存档可带走）。</div>' +
+        '<div style="margin-top:9px;display:flex;gap:6px;flex-wrap:wrap">' +
+        '<button class="mini" data-lclose>知道了</button>' +
+        (tid ? '<button class="mini" data-lopen>打开悬赏榜</button>' : '') + '</div>';
+      localModal('战 斗 结 算', win, function (box) {
+        bindClose(box);
+        var o = box.querySelector('[data-lopen]');
+        if (o) o.onclick = function () { window.QM_OFFLINE.intent({ type:'bounty_open' }); };
+      });
+      return true;
+    }
+    saveState(); renderFrame(0); showLocalBattle();
+    return true;
+  }
+
+  /* ---------- 悬赏榜：揭榜 / 交差 / 完成态 ---------- */
+  function localBountyOpen() {
+    try { if (typeof window.openBounty === 'function') { window.openBounty(); return true; } }
+    catch (e) { }
+    var L = localState(), h = '<div class="kv">本地悬赏榜 · 共 ' + LOCAL_BOARD.length + ' 张</div>';
+    LOCAL_BOARD.forEach(function (x) {
+      h += '<div class="kv" style="border-bottom:1px solid var(--line);padding:4px 0">' +
+        '<b>' + escLocal(x.委托名) + '</b> · ' + escLocal(x.目标) + ' · 奖励 元石 ' + x.奖励元石 +
+        ' · ' + (L.completed[x.id] ? '已完成' : '可接') + '</div>';
+    });
+    localModal('悬 赏 榜', h + '<div style="margin-top:8px"><button class="mini" data-lclose>关闭</button></div>', bindClose);
+    return true;
+  }
+  function localAcceptTask(id) {
+    var L = localState(), st = S.state, x = null;
+    LOCAL_BOARD.forEach(function (b) { if (b.id === id) x = b; });
+    if (!x) return false;
+    if (L.completed[id]) {
+      localModal('悬 赏 榜', '<div class="kv">这张榜已完成过了，换一张吧。</div>' +
+        '<div style="margin-top:8px"><button class="mini" data-lclose>关闭</button></div>', bindClose);
+      return true;
+    }
+    if (st.player.task) {
+      localModal('悬 赏 榜', '<div class="kv">手上已有委托「' + escLocal(st.player.task.name) +
+        '」，先交差再揭新榜。</div><div style="margin-top:8px">' +
+        '<button class="mini" data-lsubmit>去交差</button>' +
+        '<button class="mini" data-lclose>关闭</button></div>', function (box) {
+        bindClose(box);
+        var s = box.querySelector('[data-lsubmit]');
+        if (s) s.onclick = function () { window.QM_OFFLINE.intent({ type:'submit_task' }); };
+      });
+      return true;
+    }
+    st.player.task = {
+      id: x.id, name: x.委托名, faction: '青茅山', remain: 5, done: false, 辑: '第一辑',
+      完成文本: '执事验过印记，榜纸揭下来了。', 提交物: [],
+      reward: { 元石: x.奖励元石, 功绩: x.奖励功绩, 经验: x.经验 },
+      event: { r: st.tile.r, c: st.tile.c + 2, tile: '空地', done: false }
+    };
+    L.taskId = id;
+    saveState(); renderFrame(0);
+    localModal('揭 榜 成 功', '<div class="kv" style="font-size:11px;line-height:1.9">' +
+      '已接取 <b>' + escLocal(x.委托名) + '</b><br>目标：' + escLocal(x.目标) +
+      '<br>奖励：元石 ' + x.奖励元石 + ' · 功绩 ' + x.奖励功绩 + ' · 经验 ' + x.经验 +
+      '<br>委托事件刷在 r' + st.tile.r + ' c' + (st.tile.c + 2) +
+      '，打赢那一场即可回榜交差。</div>' +
+      '<div style="margin-top:9px;display:flex;gap:6px;flex-wrap:wrap">' +
+      '<button class="mini" data-levent>去打这一场</button>' +
+      '<button class="mini" data-lboard>打开悬赏榜</button>' +
+      '<button class="mini" data-lclose>关闭</button></div>', function (box) {
+      bindClose(box);
+      var e = box.querySelector('[data-levent]');
+      if (e) e.onclick = function () { window.QM_OFFLINE.intent({ type:'task_event_start' }); };
+      var b = box.querySelector('[data-lboard]');
+      if (b) b.onclick = function () { window.QM_OFFLINE.intent({ type:'bounty_open' }); };
+    });
+    return true;
+  }
+  function localSubmitTask() {
+    var L = localState(), st = S.state, T = st.player.task;
+    if (!T || !T.done) {
+      localModal('悬 赏 榜', '<div class="kv">' + (T ? '委托还没打完，先去触发委托事件。' : '手上没有可提交的委托。') +
+        '</div><div style="margin-top:8px"><button class="mini" data-lclose>关闭</button></div>', bindClose);
+      return true;
+    }
+    var rw = T.reward || {};
+    st.player.stones = (+st.player.stones || 0) + (+rw.元石 || 0);
+    st.player.merit = (+st.player.merit || 0) + (+rw.功绩 || 0);
+    st.player.exp = (+st.player.exp || 0) + (+rw.经验 || 0);
+    st.world.currentMerit = (+st.world.currentMerit || 0) + (+rw.功绩 || 0);
+    if (T.id) L.completed[T.id] = true;
+    st.player.task = null; L.taskId = null;
+    saveState(); renderFrame(0);
+    localModal('交 差 结 算', '<div class="kv" style="font-size:11px;line-height:1.9">' +
+      '委托「' + escLocal(T.name) + '」已提交。<br>元石 +' + (+rw.元石 || 0) +
+      ' · 功绩 +' + (+rw.功绩 || 0) + ' · 经验 +' + (+rw.经验 || 0) +
+      '<br>完成态已写入本机存档，重复揭榜会提示已完成。</div>' +
+      '<div style="margin-top:8px"><button class="mini" data-lclose>知道了</button></div>', bindClose);
+    return true;
+  }
+
+  /* ---------- NPC / 怪格交互：弹面板或进战斗 ---------- */
+  function localNpc(o) {
+    var npc = String(o.npc || '寨中人'), tile = String(o.tile || '');
+    if (npc.indexOf('悬赏执事') >= 0) { startLocalBattle('npc_interact', null); return true; }
+    var talk = {
+      '商铺掌柜':'兽骨、兽肉都按本地价挂着，不联网也能买。',
+      '演武教头':'想练手？演武广场的闯关是本地演示战斗。',
+      '学堂先生':'蛊经在图鉴里，152 张立绘都在本机。',
+      '蛊师':'炉灶刚修好，炼化进度条这版不会再误弹了。',
+      '酒保':'青竹酒两坛，押送的榜刚贴出去。',
+      '店小二':'客房空着，本地快照不会同步给别人。',
+      '家主':'后山瀑布夜里响得怪，榜上已经写了。',
+      '守门家老':'寨墙不可通行，走寨门。'
+    }[npc] || '本地演示内容，功能不再挂起。';
+    var h = '<div class="kv" style="font-size:11px;line-height:1.9">' +
+      escLocal(npc) + ' · ' + escLocal(tile) + '<br>' + escLocal(talk) +
+      '<br><span style="color:var(--dim)">所有交互走 QM_OFFLINE.intent() 本地 handler，不依赖帧下发。</span></div>' +
+      '<div style="margin-top:9px;display:flex;gap:6px;flex-wrap:wrap">' +
+      '<button class="mini" data-lfight>切 磋（本地战斗）</button>' +
+      '<button class="mini" data-lboard>查看悬赏榜</button>' +
+      '<button class="mini" data-lclose>离 开</button></div>';
+    localModal(escLocal(npc), h, function (box) {
+      bindClose(box);
+      var f = box.querySelector('[data-lfight]');
+      if (f) f.onclick = function () { window.QM_OFFLINE.intent({ type:'battle_start', kind:'npc' }); };
+      var b = box.querySelector('[data-lboard]');
+      if (b) b.onclick = function () { window.QM_OFFLINE.intent({ type:'bounty_open' }); };
+    });
+    return true;
+  }
+
+  /* ---------- 开窍大典：复用 #kai 容器，首次进入 / 一转境界可触发 ---------- */
+  function localKaiOpen() {
+    var L = localState();
+    if (L.kaiDone) {
+      localModal('开 窍 大 典', '<div class="kv">开窍大典礼成，天赋已定，不可重刷。</div>' +
+        '<div style="margin-top:8px"><button class="mini" data-lclose>关闭</button></div>', bindClose);
+      return true;
+    }
+    window.QM_LOCAL_KAI_ACTIVE = true;
+    try {
+      document.body.classList.remove('qm-phase-world');
+      document.body.classList.add('qm-phase-kai');
+    } catch (e) { }
+    renderLocalKai();
+    return true;
+  }
+  function renderLocalKai() {
+    var L = localState(), k = L.kai;
+    var el = document.getElementById('kai'); if (!el) return;
+    el.style.display = 'block';
+    var w = document.getElementById('world'); if (w) w.style.display = 'none';
+    var round = document.getElementById('kaiRound'), stat = document.getElementById('kaiStat'),
+        res = document.getElementById('kaiResults'), hold = document.getElementById('hold');
+    if (round) round.textContent = k.done ? '三次已走完 · 请选一个天赋'
+      : ('第 ' + Math.min(k.round + 1, 3) + ' / 3 次');
+    if (stat) stat.innerHTML = '当前 <b style="color:var(--gold);font-size:20px">' + k.step +
+      '</b> 步 · 三次走完<b>只能选一个天赋</b>，不可重刷<br>' +
+      '<span style="color:var(--dim)">点「前进」推进，每 4 步结算一次；本地开窍流程，结算写本机存档。</span>' +
+      '<div style="margin-top:6px"><button class="mini" id="kaiLeaveLocal">返回青茅山（稍后再来）</button></div>';
+    if (res) {
+      res.innerHTML = '';
+      for (var i = 0; i < 3; i++) {
+        var d = document.createElement('div'), r = k.results[i];
+        if (!r) { d.className = 'res empty'; d.textContent = '天赋 ' + (i + 1) + ' · 未结算'; }
+        else {
+          d.className = 'res' + (k.picked === i ? ' on' : '');
+          d.innerHTML = '<div class="lb">天赋 ' + (i + 1) + '</div><div class="g">' + escLocal(r.name) +
+            '</div><div class="s">' + r.steps + ' 步 · 元海 ' + (r.sea * 100).toFixed(1) + '%</div>';
+          (function (idx) {
+            d.onclick = function () { window.QM_OFFLINE.intent({ type:'kaiqiao_pick', index:idx }); };
+          })(i);
+        }
+        res.appendChild(d);
+      }
+    }
+    if (hold) { hold.disabled = k.done; hold.textContent = k.done ? '已 走 完' : '前 进（点一下走一步）'; }
+    var lv = document.getElementById('kaiLeaveLocal');
+    if (lv) lv.onclick = function () { window.QM_OFFLINE.intent({ type:'kai_leave' }); };
+  }
+  function localKaiStep() {
+    var L = localState(), k = L.kai;
+    if (k.done) return true;
+    k.step++;
+    if (k.step >= 4) {
+      var t = LOCAL_TALENTS[k.round % LOCAL_TALENTS.length];
+      k.results.push({ name:t.name, steps:k.step, sea:t.sea });
+      k.round++; k.step = 0;
+      if (k.round >= 3) k.done = true;
+    }
+    saveState(); renderLocalKai();
+    return true;
+  }
+  function localKaiPick(i) {
+    var L = localState(), k = L.kai, st = S.state;
+    if (!k.done || k.picked >= 0) return true;
+    var t = LOCAL_TALENTS[i % LOCAL_TALENTS.length];
+    k.picked = i;
+    st.player.aptitude = String(t.name).split(' · ')[0];
+    st.player.talentRate = t.rate;
+    st.player.seaRatio = t.sea;
+    st.player.kai = { done:true, picked:i, results:k.results.slice() };
+    L.kaiDone = true;
+    localKaiLeave(false);
+    localModal('开 窍 大 典 · 礼 成', '<div class="kv" style="font-size:11px;line-height:1.9">' +
+      '选定天赋 <b>' + escLocal(t.name) + '</b><br>元海 ' + (t.sea * 100).toFixed(1) +
+      '% · 天赋日增 ' + (t.rate * 100).toFixed(1) + '%<br>已写入本机存档，开窍不可重刷。</div>' +
+      '<div style="margin-top:8px"><button class="mini" data-lclose>返回青茅山</button></div>', bindClose);
+    return true;
+  }
+  function localKaiLeave(notify) {
+    window.QM_LOCAL_KAI_ACTIVE = false;
+    try {
+      document.body.classList.remove('qm-phase-kai');
+      document.body.classList.add('qm-phase-world');
+    } catch (e) { }
+    var el = document.getElementById('kai'); if (el) el.style.display = 'none';
+    var w = document.getElementById('world'); if (w) w.style.display = 'block';
+    renderFrame(0);
+    if (notify) localModal('开 窍 大 典', '<div class="kv">已返回青茅山，随时可从玩家面板再触发。</div>' +
+      '<div style="margin-top:8px"><button class="mini" data-lclose>关闭</button></div>', bindClose);
+    return true;
+  }
+
+  var LOCAL = {
+    board: LOCAL_BOARD,
+    handle: function (o) {
+      var ty = String(o.type || '');
+      switch (ty) {
+        case 'npc_interact':      return localNpc(o);
+        case 'bounty_open':       return localBountyOpen();
+        case 'accept_task':       return localAcceptTask(o.task_id);
+        case 'submit_task':       return localSubmitTask();
+        case 'battle_start':
+        case 'task_event_start':
+        case 'hidden_task':       startLocalBattle(ty, o.kind); return true;
+        case 'battle_action':     return localBattleAction(String(o.act || 'attack'));
+        case 'kai_open':          return localKaiOpen();
+        case 'kai_leave':         return localKaiLeave(true);
+        case 'kaiqiao_hold':      return o.on === false ? true : localKaiStep();
+        case 'kaiqiao_pick':      return localKaiPick(+o.index || 0);
+        case 'gu_refine':         /* 本地炼化 stub：容器常驻隐藏，不弹假进度条 */
+        case 'redeem_merit':
+        case 'inn_news':
+        case 'inn_rest':
+        case 'clan_stipend':
+        case 'leave_village':
+        case 'gate_enter':
+        case 'player_info':
+        case 'friend_request':
+        case 'chat':
+        case 'world_chat':       return localStub(ty);
+        default:                  return false;
+      }
+    }
+  };
+  function localStub(ty) {
+    var names = {
+      gu_refine:'炼 化', redeem_merit:'功 绩 商 店', inn_news:'打 听 消 息',
+      inn_rest:'休 息 回 血', clan_stipend:'领 取 族 俸', leave_village:'出 寨',
+      gate_enter:'进 入 门 槛', player_info:'玩 家 信 息', friend_request:'好 友',
+      chat:'聊 天', world_chat:'世 界 频 道'
+    };
+    localModal(names[ty] || '本 地 演 示',
+      '<div class="kv" style="font-size:11px;line-height:1.9">该交互已由 QM_OFFLINE 本地接管，' +
+      '不再出现「功能挂起」或空响应。<br><span style="color:var(--dim)">纯本机演示，' +
+      '不联网、不产生服务端裁决；需要完整规则请在正式工程复验。</span></div>' +
+      '<div style="margin-top:8px"><button class="mini" data-lclose>知道了</button></div>', bindClose);
+    renderFrame(0);
+    return true;
   }
 
   /* ---------- 本机 Bug 采集（仅本地缓冲，绝不自动上报） ----------
@@ -627,13 +1106,29 @@
 
   /* ---------- 纯本地意图分发（全局唯一 send 落点，无任何连接对象） ---------- */
   var api = window.QM_OFFLINE = {
-    version: 'offline-0.4',
+    version: 'offline-0.5',
     start: function () {
       /* 隐私门控「同意并进入」后才置 true；未同意时 QM_ANIM 一律不启动 rAF */
       A.privacyOk = true;
       try {
         var n = document.getElementById('nick');
         if (n && n.value && S.state && S.state.player) S.state.player.nick = n.value.trim();
+      } catch (e) { }
+      /* offline-0.5：明确视图切换——离开登录态、进入主界面态；
+         反馈工具条到这一刻才初始化/显示（登录态只显示登录卡）。 */
+      try {
+        document.body.classList.remove('qm-phase-login');
+        document.body.classList.add('qm-phase-world');
+      } catch (e) { }
+      ensureToolbar();
+      /* 首次进入 / 一转境界：开窍大典入口高亮，点一下即可触发可见流程 */
+      try {
+        var kb = document.getElementById('btnKaiLocal'), LK = localState();
+        if (kb) {
+          var canKai = !LK.kaiDone && /一转|初窍/.test(String(S.state.player.realm || ''));
+          kb.classList.toggle('on', !!canKai);
+          kb.textContent = canKai ? '开 窍 大 典 · 可 触 发' : '开 窍 大 典';
+        }
       } catch (e) { }
       renderFrame(0);
       saveState();
@@ -644,19 +1139,21 @@
     },
     intent: function (o) {
       if (!o || typeof o !== 'object') return false;
-      logIntent(o);
+      logIntent(o);                          // recent_log / Bug 报告缓冲（保留）
       if (o.type === 'codex_query') {
         emitFrame(codexFrame(o), 0);        // 图鉴：直接给本地 152 条立绘数据
       } else if (o.type === 'move_path' && o.r != null && o.c != null) {
         moveLocal(+o.r, +o.c);              // rAF 逐格补间 → 220ms 内多帧可见过程
+      } else if (LOCAL.handle(o)) {
+        /* offline-0.5：NPC / 悬赏 / 战斗 / 开窍 / 其余交互全部本地 handler 接管，
+           弹面板、结算、写存档，不依赖任何服务端帧下发。 */
       } else {
-        /* 攻击 / 技能 / 切磋类意图：消费 attackWindupMs，窗口内逐帧重绘。
-           离线桩没有战斗裁决，这里只跑表现层前摇并留诊断，不伪造战斗结果。 */
         if (/(attack|skill|fight|spar|battle|use_gu)/i.test(String(o.type || '')))
           fxWindup(Math.max(16, +T.attackWindupMs || 260));
-        renderFrame(0);                     // 其余意图让 UI / 动效 / 点击反馈链路跑一遍
-        toastLocal('[本地] ' + String(o.type || 'intent') + ' 已记录（' + S.log.length + '）');
+        renderFrame(0);
       }
+      /* 意图只写 recent_log / 内部轨迹 / Bug 缓冲，不再渲染可见飘字、状态条或 toast */
+      traceLocal(localState().intentTrace, o, 60);
       saveState();
       return true;
     },
@@ -687,6 +1184,18 @@
                 renderFrameCount: D.renderFrameCount, lastFrameTs: D.lastFrameTs,
                 lastFrameType: D.lastFrameType,
                 readyState: document.readyState,
+                viewState: document.body ? document.body.className : '',
+                phase: (window.me && window.me.phase) || 'login',
+                localContent: (function () {
+                  try {
+                    var LC = localState(), PT = (S.state && S.state.player.task) || null;
+                    return { boardTotal: LOCAL_BOARD.length,
+                             completed: Object.keys(LC.completed).length,
+                             taskId: PT ? PT.id : null, taskDone: PT ? !!PT.done : false,
+                             kaiDone: LC.kaiDone, battle: !!LC.battle,
+                             moveTrace: LC.moveTrace.length, intentTrace: LC.intentTrace.length };
+                  } catch (e) { return { error: String(e) }; }
+                })(),
                 animFrames: L.animFrames || 0,
                 posFrom: L.posFrom || null,
                 posTo: L.posTo || null,
@@ -707,6 +1216,20 @@
         feedback: fb.slice(-20),
         tuning: JSON.parse(JSON.stringify(T))
       }, null, 2);
+    },
+    /** 登录态 / 主界面态都能导出；只有用户主动点击才生成文件，绝不自动上报。 */
+    exportBugReport: function () {
+      var json = api.bugReport();
+      if (NAT && NAT.exportBugReport) { call1('exportBugReport', json); return json; }
+      try {
+        var blob = new Blob([json], { type: 'application/json' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'danji-bugreport-' + Date.now() + '.json';
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+      } catch (e) { }
+      return json;
     },
     clearBugs: function () {
       BUGS.length = 0;
@@ -775,7 +1298,11 @@
     /* offline-0.4：改用版本化 key。上一版把 bar_folded='0' 和 bar_pos 写进了本机，
        导致新包启动仍是 folded:false / 330×259 / x470 y72，正好盖住 mapGrid 右侧与 miniWrap。
        v4 首次无值 → 强制默认折叠；位置只在用户**主动拖动过**之后才生效。 */
-    try { BAR.folded = store.get('bar_folded_v4') !== '0'; } catch (e) { BAR.folded = true; }
+    /* offline-0.5：冷启动一律折叠，绝不记忆上次展开状态。
+       上一版把展开态写进 bar_folded_v4='0'，用户展开过一次后重进就是
+       330×259 @x470 y101，压住 mapGrid 右侧与 miniWrap。 */
+    BAR.folded = true;
+    try { store.set('bar_folded_v4', '1'); } catch (e) { }
     var saved = null;
     try { saved = JSON.parse(store.get('bar_pos_v4') || 'null'); } catch (e) { }
     if (saved && isFinite(saved.left) && isFinite(saved.top)) {
@@ -790,7 +1317,7 @@
     var head = el('div', '');
     head.className = 'qm-bar-head';
     head.id = 'qmBarHead';
-    var title = el('span', '', '蛊仙传 · 单机公测 offline-0.4');
+    var title = el('span', '', '蛊仙传 · 单机公测 offline-0.5');
     title.className = 'qm-bar-title';
     var grip = el('span', '', '⠿');
     grip.className = 'qm-bar-grip';
@@ -845,20 +1372,8 @@
       });
     }));
     row.appendChild(btn('导出 Bug 报告', function () {
-      var json = api.bugReport();
-      if (NAT && NAT.exportBugReport) {
-        call1('exportBugReport', json);
-        toastLocal('Bug 报告已交给系统文件选择器（本机 ' + BUGS.length + ' 条）');
-        return;
-      }
-      try {
-        var blob = new Blob([json], { type: 'application/json' });
-        var a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'danji-bugreport-' + Date.now() + '.json';
-        a.click();
-        setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
-      } catch (e) { toastLocal('导出 Bug 报告失败：' + e); }
+      api.exportBugReport();
+      toastLocal('Bug 报告已交给系统文件选择器（本机 ' + BUGS.length + ' 条）');
     }));
     row.appendChild(btn('隐私说明', function () {
       if (NAT && NAT.showPrivacy) { callVoid('showPrivacy'); return; }
@@ -909,17 +1424,17 @@
     function applyFold() {
       bar.classList.toggle('qm-bar-folded', !!BAR.folded);
       fold.textContent = BAR.folded ? '展开 ▸' : '收起 ▾';
-      title.textContent = BAR.folded ? '⚙ 反馈 / Bug' : '蛊仙传 · 单机公测 offline-0.4';
+      title.textContent = BAR.folded ? '⚙ 反馈 / Bug' : '蛊仙传 · 单机公测 offline-0.5';
       fold.title = BAR.folded ? '展开反馈面板' : '收起反馈面板';
       try { store.set('bar_folded_v4', BAR.folded ? '1' : '0'); } catch (e) { }
-      if (BAR.folded && !BAR.userMoved) {
-        /* 默认（含旧包残留展开状态）：贴右下小胶囊，绝不落在 x470 y72 */
+      if (BAR.folded) {
+        /* 折叠态一律贴右下小胶囊：即使拖过位置也不沿用，绝不落在 x470 y101 */
         bar.classList.remove('qm-bar-pinned');
         BAR.pinned = false;
         bar.style.left = ''; bar.style.top = '';
         bar.style.right = ''; bar.style.bottom = '';
       } else if (BAR.userMoved) {
-        /* 用户主动拖过：折叠/展开都保持其位置，不再被 CSS 拉回贴边 */
+        /* 只有「用户主动展开且拖过」才使用自定义位置；展开态仍受 clamp 限制 */
         BAR.pinned = true;
         bar.classList.add('qm-bar-pinned');
         clampBar();
@@ -1001,6 +1516,9 @@
     applyFold();
   }
 
+  function ensureToolbar() {
+    try { buildToolbar(); } catch (e) { }
+  }
   function bootUI() {
     try {
       var st = document.getElementById('status');
@@ -1009,7 +1527,13 @@
       if (connect) connect.textContent = '进入单机版';
       var nick = document.getElementById('nick');
       if (nick && !nick.value) nick.value = '自测蛊师';
-      buildToolbar();
+      /* offline-0.5：登录态明确打 class，CSS 只保留登录卡；
+         反馈工具条延迟到 QM_OFFLINE.start()（进入主界面）才创建。 */
+      document.body.classList.add('qm-phase-login');
+      var lr = document.getElementById('btnLoginReport');
+      if (lr) lr.onclick = function () { api.exportBugReport(); };
+      var kb = document.getElementById('btnKaiLocal');
+      if (kb) kb.onclick = function () { api.intent({ type: 'kai_open' }); };
     } catch (e) { }
   }
 

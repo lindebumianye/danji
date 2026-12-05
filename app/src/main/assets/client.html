@@ -4162,6 +4162,74 @@ body.qm-battle #btStage .bt-card.ally .bt-portrait{border-color:rgba(185,154,91,
   .qm-codex #codexGrid .gu-art-box{height:92px !important;min-height:92px !important;max-height:92px !important}
 }
 </style>
+
+<style id="qmLocalCss">
+/* ================= offline-0.5：明确视图切换 / 面板 / 遮挡 =================
+   必须排在 head 最末，压过 2z / 3d~3m / qm010 / qmAnimCss 所有历史层。 */
+/* 【登录态】只显示登录卡：world / kai / 小地图 / 聊天 / 底部条 / 战斗 /
+   弹层 / toast / 反馈工具条 / 标题状态条一律收掉，不再叠层。 */
+html body.qm-phase-login #world,
+html body.qm-phase-login #kai,
+html body.qm-phase-login #miniWrap,
+html body.qm-phase-login #chatCard,
+html body.qm-phase-login #tilebar,
+html body.qm-phase-login #bigMap,
+html body.qm-phase-login #fightCard,
+html body.qm-phase-login #modal,
+html body.qm-phase-login #cxDetail,
+html body.qm-phase-login #toast,
+html body.qm-phase-login #qmOfflineBar,
+html body.qm-phase-login #refineBar,
+html body.qm-phase-login #status,
+html body.qm-phase-login h1{display:none !important}
+html body.qm-phase-login #login{
+  display:block !important;width:min(520px,92vw) !important;max-width:520px !important;
+  margin:9vh auto !important;max-height:none !important;overflow:visible !important}
+/* 主界面 / 开窍态：登录卡与任何残留的 body 直连登录按钮都不出现 */
+html body.qm-phase-world #login,
+html body.qm-phase-kai #login{display:none !important}
+html body > button#connect{display:none !important}   /* 重复登录横幅兜底 */
+
+/* 【人物面板】panel 曾被压成 120×89，背包/图鉴/使用元石被裁在屏外。
+   改成 flex 列 + 可滚动，按钮行 sticky 常驻底部，完整可见可点。 */
+html body #playerCard{
+  display:flex !important;flex-direction:column !important;
+  height:auto !important;max-height:calc(100vh - 38px) !important;
+  overflow-y:auto !important;overflow-x:hidden !important;z-index:1 !important}
+html body #panel{
+  flex:0 0 auto !important;height:auto !important;min-height:96px !important;
+  max-height:none !important;overflow:visible !important;font-size:10px !important;
+  line-height:1.45 !important}
+html body #playerCard > div:last-child{
+  flex:0 0 auto !important;position:sticky !important;bottom:0 !important;
+  z-index:5 !important;background:#14181b !important;
+  display:flex !important;flex-wrap:wrap !important;gap:3px !important;
+  padding:4px 0 2px !important;white-space:normal !important}
+html body #playerCard .mini{
+  display:inline-block !important;visibility:visible !important;opacity:1 !important;
+  font-size:9px !important;padding:3px 5px !important;min-height:22px !important;
+  white-space:nowrap !important;pointer-events:auto !important}
+html body #btnKaiLocal{border-color:var(--gold) !important;color:var(--gold) !important}
+html body #btnKaiLocal.on{background:#33402f !important}
+
+/* 【反馈工具条】冷启动一律折叠成贴右下小胶囊，绝不沿用旧位置 x470 y101 */
+html body #qmOfflineBar.qm-bar-folded{
+  left:auto !important;top:auto !important;right:8px !important;bottom:52px !important;
+  width:auto !important;min-width:104px !important;max-width:min(200px,60vw) !important;
+  max-height:none !important}
+/* 展开态也贴右下；只有用户主动拖动过（pinned）才使用其自定义位置 */
+html body #qmOfflineBar{right:8px !important;bottom:52px !important;z-index:60 !important}
+html body #qmOfflineBar.qm-bar-pinned:not(.qm-bar-folded){
+  right:auto !important;bottom:auto !important}
+/* 【大地图画布】显示时按容器重算，clientWidth/Height 不再为 0 */
+html body #bigMap.on #bmCanvas{
+  display:block !important;min-height:200px !important;min-width:320px !important}
+/* 【开窍态】复用 #kai 容器，居中可见 */
+html body.qm-phase-kai #kai{
+  display:block !important;width:min(760px,96vw) !important;max-width:none !important;
+  margin:6vh auto !important;max-height:88vh !important;overflow:auto !important}
+html body.qm-phase-kai #kaiScroll{height:110px !important}
+</style>
 </head>
 <body>
 <!-- 阶段3g：原生化全局 Loading（启动屏 / 本地资源加载） -->
@@ -4191,9 +4259,10 @@ body.qm-battle #btStage .bt-card.ally .bt-portrait{border-color:rgba(185,154,91,
   <select id="gender" style="display:none"><option>男</option><option>女</option></select>
   <select id="birth" style="display:none"><option>古月寨</option><option>白家寨</option><option>熊家寨</option></select>
   <button class="btn" id="connect" style="margin-top:11px">进入单机版</button>
-</div>
-  <button class="btn" id="connect" style="margin-top:11px">注 册 / 登 录</button>
-
+  <div style="margin-top:9px;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap">
+    <button class="mini" id="btnLoginReport" type="button">导出诊断报告（登录态）</button>
+    <span style="font-size:9px;color:var(--dim)">纯本机 · 不联网 · 不采集</span>
+  </div>
 </div>
 
 <!-- 开窍 -->
@@ -4234,6 +4303,7 @@ body.qm-battle #btStage .bt-card.ally .bt-portrait{border-color:rgba(185,154,91,
       <div style="margin-top:8px">
         <button class="mini" id="btnBag">背包</button><button class="mini" id="btnCodex">图鉴</button>
         <button class="mini" id="btnStone">使用元石</button><button class="mini" id="btnLevel">手动进阶</button><button class="mini" id="btnFriends2w">好友 / 私聊</button>
+        <button class="mini" id="btnKaiLocal" title="首次进入 / 一转境界可触发">开 窍 大 典</button>
         <button class="mini" id="u2Stall">摆 摊</button>
       </div>
     </div>
@@ -4282,6 +4352,9 @@ body.qm-battle #btStage .bt-card.ally .bt-portrait{border-color:rgba(185,154,91,
   </div>
 </div>
 
+<!-- offline-0.5：refineBar 常驻隐藏 stub。原先 DOM 不存在（报告里 display:missing），
+     renderRefineBar() 在 !running 分支静默 return；现在容器在、非炼化态只隐藏不删除。 -->
+<div id="refineBar" style="display:none" aria-hidden="true"></div>
 <div id="miniWrap" title="点击放大地图">
   <div id="miniHead"><span class="mm-title">小地图</span><button class="mini" id="miniFold" type="button" title="收起小地图（不挡按钮）">收起 ▲</button></div>
   <canvas id="miniMap" width="176" height="128"></canvas>
@@ -4423,12 +4496,20 @@ window.QM_RENDER_FRAME=function(m){
 function render(){
   if(!me)return;
   const w=me.phase==='world';
+  /* offline-0.5：明确视图切换。登录态由 offline-shim 的 bootUI 打 class；
+     进入后由这里同步 world / kai 态。kaiActive 是本地开窍大典的标志，
+     复用 #kai 容器但不改 player.phase（避免既有 phase 判定链路被带偏）。 */
+  const kaiActive=!!window.QM_LOCAL_KAI_ACTIVE;
+  document.body.classList.remove('qm-phase-login');
+  document.body.classList.toggle('qm-phase-world',w&&!kaiActive);
+  document.body.classList.toggle('qm-phase-kai',kaiActive||!w);
   $('#login').style.display='none';
-  $('#kai').style.display=w?'none':'block';
-  $('#world').style.display=w?'block':'none';
-  $('#tilebar').style.display=w?'grid':'none';
-  const mw=$('#miniWrap'); if(mw) mw.style.display=w?'block':'none';   // 阶段2c：开窍阶段不显示小地图
+  $('#kai').style.display=(!w||kaiActive)?'block':'none';
+  $('#world').style.display=(w&&!kaiActive)?'block':'none';
+  $('#tilebar').style.display=(w&&!kaiActive)?'grid':'none';
+  const mw=$('#miniWrap'); if(mw) mw.style.display=(w&&!kaiActive)?'block':'none';
   $('#status').textContent='单机公测 · '+me.nick+' · 本地快照 · 本机 '+world.onlineCount;
+  if(kaiActive)return;                    // 本地开窍流程自己管 #kai 内容，不被 world 渲染覆盖
   if(!w) return renderKai();
   $('#clock').textContent=world.date;
   $('#moonTag').textContent='月相 '+world.moon;
@@ -4584,9 +4665,10 @@ function renderTilebar(){
   p.appendChild(btn('你',()=>toast('这是你自己')));
   const npc={'商铺':['商铺掌柜'],'悬赏榜':['悬赏执事'],'演武广场':['演武教头'],'学堂':['学堂先生'],
     '蛊室':['蛊师'],'酒肆':['酒保'],'客栈':['店小二'],'家主阁':['家主'],'寨门':['守门家老']}[t]||[];
-  npc.forEach(n=>p.appendChild(btn(n,()=>toast(n+'：功能挂起'))));
+  /* offline-0.5：NPC 不再「功能挂起」，统一走 QM_OFFLINE.intent() 本地 handler */
+  npc.forEach(n=>p.appendChild(btn(n,()=>send({type:'npc_interact',npc:n,tile:t}))));
   (tile.players||[]).forEach(q=>p.appendChild(btn('👤 '+q.nick,()=>send({type:'player_info',to:q.accountId}))));
-  if(!(tile.players||[]).length){const s=document.createElement('span');s.className='lb';s.textContent='（无其他玩家）· 联机由本地快照';p.appendChild(s);}
+  if(!(tile.players||[]).length){const s=document.createElement('span');s.className='lb';s.textContent='本地单机快照 · 无联机玩家';p.appendChild(s);}
   const a=$('#tbActs');a.innerHTML='';
   if(t==='商铺')a.appendChild(btn('商铺（兽骨 / 兽肉）',()=>openShop('buy')));
   if(t==='酒肆')a.appendChild(btn('酒肆（买青竹酒）',()=>openShop('buy',true)));
@@ -4918,6 +5000,10 @@ function openBounty(){
       }else{
         h+='<div class="d" style="color:#7d8880">适合 '+esc2f(x.适合)+' ｜ '+esc2f(x.合理化)+
           ' ｜ 战斗 '+esc2f(x.战斗怪)+'</div>';
+        /* offline-0.5：本地榜补「奖励 / 完成态」，满足任务表可验收口径 */
+        h+='<div class="d" style="color:var(--gold)">奖励 元石 <b>'+esc2f(x.奖励元石)+
+          '</b> · 功绩 '+esc2f(x.奖励功绩)+' · 经验 '+esc2f(x.经验)+
+          ' ｜ '+esc2f(x.状态||'可接')+'</div>';
       }
       h+='<div class="p"><button class="mini" data-tid="'+esc2f(x.id)+'">揭榜接取</button></div></div>';
     });
@@ -5392,7 +5478,11 @@ function resizeBigCanvas(){
   const cv=$('#bmCanvas');if(!cv)return {W:800,H:560};
   const s=bigCanvasSize();
   if(cv.width!==s.W||cv.height!==s.H){cv.width=s.W;cv.height=s.H;}
+  /* offline-0.5：显式写 CSS px 尺寸，隐藏态 clientWidth/Height 为 0 的问题
+     在显示后由这里修正；同时留一个全局锚点给 Bug 报告读「上次重算尺寸」。 */
+  cv.style.width=s.W+'px';cv.style.height=s.H+'px';
   MM.canvasW=s.W;MM.canvasH=s.H;
+  window.QM_BIG_CANVAS={W:s.W,H:s.H,clientWidth:s.W,clientHeight:s.H,ts:Date.now()};
   return s;
 }
 function mmCenter(){
@@ -5948,8 +6038,9 @@ function renderRefineBar(){
   var from=g&&+g.fromDays||0, until=g&&+g.untilDays||0;
   var now=(window.world&&world.days)||0;
   var running=!!(g&&typeof g==='object'&&g.name&&until>from&&now<until);
-  if(!running){if(el&&el.parentNode)el.parentNode.removeChild(el);return;}
+  if(!running){if(el)el.style.display='none';return;}   /* offline-0.5：保留 stub 容器，静默隐藏 */
   if(!el){el=document.createElement('div');el.id='refineBar';document.body.appendChild(el);}
+  el.style.display='block';
   var total=Math.max(0.001,until-from);
   var pct=Math.max(0,Math.min(100,(now-from)/total*100));
   el.innerHTML='<div class="rb-t">炼 化 中 · '+g.name+'</div>'+

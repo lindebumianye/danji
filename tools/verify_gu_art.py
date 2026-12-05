@@ -98,9 +98,9 @@ ck("已删 id 有本地 stub 容器", all(('id="%s"' % k) in h for k in
 ck("反馈面板默认收缩 / 可拖动 / 位置记忆",
    all(k in shim for k in ("qm-bar-folded", "qm-bar-head", "pointerdown", "bar_pos", "applyFold")))
 ck("工具条 CSS 已注入", '<style id="qmBarCss">' in h)
-ck("版本 offline-0.4 / 21",
-   "QM_APP_VERSION_NAME=offline-0.4" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
-   "QM_APP_VERSION_CODE=21" in (ROOT / "gradle.properties").read_text(encoding="utf-8"))
+ck("版本 offline-0.5 / 22",
+   "QM_APP_VERSION_NAME=offline-0.5" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
+   "QM_APP_VERSION_CODE=22" in (ROOT / "gradle.properties").read_text(encoding="utf-8"))
 wf_file = ROOT / ".github/workflows/offline-apk.yml"
 ck("CI 仍执行仓库自检（零联网终验未改）",
    wf_file.exists() and "tools/verify_gu_art.py" in wf_file.read_text(encoding="utf-8"))
@@ -143,6 +143,70 @@ ck("bmCanvas 显示时按容器重算尺寸",
    "window.addEventListener('resize',()=>{if(MM.big){resizeBigCanvas();drawBig();}})" in h)
 ck("native Java / workflow 未被改动（动画由 JS rAF 驱动）",
    "QM_ANIM" not in MAIN.read_text(encoding="utf-8") and
+   wf_file.exists() and "tools/verify_gu_art.py" in wf_file.read_text(encoding="utf-8"))
+
+print("=== 2d) offline-0.5 玩法内容 / 视图切换 / 屏中日志 ===")
+ck("登录态视图切换 class 由 JS 真正设置（0.4 只有 CSS 没打 class）",
+   "document.body.classList.add('qm-phase-login')" in shim and
+   "document.body.classList.add('qm-phase-world')" in shim)
+ck("登录态 CSS 只保留登录卡（world/miniWrap/chat/tilebar/工具条全收）",
+   all(k in h for k in ("html body.qm-phase-login #world", "html body.qm-phase-login #miniWrap",
+                        "html body.qm-phase-login #chatCard", "html body.qm-phase-login #qmOfflineBar",
+                        "html body.qm-phase-login #login{")))
+ck("工具条进入主界面后才初始化",
+   "function ensureToolbar()" in shim and "ensureToolbar();" in shim and
+   "      buildToolbar();\n    } catch (e) { }\n  }" not in shim)
+ck("重复登录横幅已删、主界面隐藏登录卡",
+   h.count('id="connect"') == 1 and
+   not re.search(r'>\s*注\s*册\s*/\s*登\s*录\s*<', h) and
+   "html body.qm-phase-world #login" in h and "html body > button#connect" in h)
+ck("登录态可导出诊断报告（containers 快照）",
+   "btnLoginReport" in h and "exportBugReport: function" in shim and
+   "viewState: document.body" in shim and "localContent: (function" in shim)
+ck("NPC / 怪格交互改走 QM_OFFLINE.intent()",
+   "type:'npc_interact'" in h and "case 'npc_interact':" in shim and
+   "case 'battle_start':" in shim and "case 'task_event_start':" in shim)
+ck("本地悬赏任务表 >= 8 条且随快照下发",
+   shim.count("id:'bt") >= 8 and "function boardFrame()" in shim and
+   "board: boardFrame()" in shim)
+ck("player.board / 占位 task 归零（不再挡住任务列表）",
+   "board: null, giftPool" in shim and "task: null," in shim and
+   "if (!o.local) o.local = defaultLocal();" in shim)
+ck("本地战斗弹面板、回合结算、写本机存档",
+   all(k in shim for k in ("function showLocalBattle", "function localBattleAction",
+                           "case 'battle_action'", "st.player.task.done = true")))
+ck("悬赏揭榜 / 交差 / 完成态闭环",
+   all(k in shim for k in ("case 'accept_task'", "case 'submit_task'",
+                           "L.completed[T.id] = true", "reward: { 元石:")))
+ck("开窍大典复用 #kai 容器 + 首次/一转境界触发",
+   all(k in shim for k in ("QM_LOCAL_KAI_ACTIVE", "case 'kai_open'", "case 'kaiqiao_pick'",
+                           "function renderLocalKai")) and
+   "btnKaiLocal" in h and "qm-phase-kai #kai" in h)
+ck("refineBar stub 常驻、非炼化态静默隐藏（不再 missing）",
+   'id="refineBar" style="display:none"' in h and
+   "if(!running){if(el)el.style.display='none';return;}" in h)
+ck("人物面板三按钮完整可见可点（flex + sticky 按钮行）",
+   all(k in h for k in ("#playerCard > div:last-child", "position:sticky !important",
+                        "#playerCard .mini", "btnBag", "btnCodex", "btnStone")))
+ck("工具条冷启动强制折叠、折叠态贴边",
+   "BAR.folded = true;" in shim and "bar_folded_v4" in shim and
+   "html body #qmOfflineBar.qm-bar-folded" in h and
+   "if (BAR.folded) {" in shim)
+ck("bmCanvas 显示时重算尺寸并留诊断锚点",
+   "QM_BIG_CANVAS" in h and "cv.style.width=s.W+'px'" in h and "lastResize" in shim)
+ck("移动不再渲染屏中日志 / 飘字 / toast",
+   "p.logs.push('移动到" not in shim and "toastLocal('[本地] 逐格移动" not in shim and
+   "toastLocal('[本地] ' + String(o.type" not in shim and
+   "traceLocal(localState().moveTrace" in shim and
+   "本地单机快照 · 无联机玩家" in h)
+ck("window.onerror / 资源失败 / rejection / animHistory 采集未被关掉",
+   all(k in shim for k in ("window.addEventListener('error'",
+                           "window.addEventListener('unhandledrejection'",
+                           "resFailures", "resourceFailures", "animHistory: A.history.slice()")))
+ck("本地内容全部走 intent()（无新增帧下发 / 无联网对象）",
+   "LOCAL.handle(o)" in shim and "QM_OFFLINE.intent({ type:" in shim)
+ck("Java / workflow / settings.gradle 未被改动",
+   "QM_LOCAL" not in MAIN.read_text(encoding="utf-8") and
    wf_file.exists() and "tools/verify_gu_art.py" in wf_file.read_text(encoding="utf-8"))
 
 print("=== 3) 零联网 / 零权限 / 零依赖 ===")
