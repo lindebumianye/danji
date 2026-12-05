@@ -26,6 +26,14 @@
  * ========================================================================= */
 (function () {
   'use strict';
+  /* ============ v0.1.8 基准：本地内容层字段契约 ============
+     规则层 engine.js 整份以 golden 为准；下面只定义【本地填充值】，
+     字段名 / 数组形态 / 上限与 v0.1.8 服务端帧同形，绝不自行造一套。
+     立绘资源 art/ 属 APK 内置，不进热更、不进差量包。 */
+  var MAX_TASKS = 3;
+  var LOCAL_GIFT_POOL = ['月光蛊', '溪流蛊', '熊力蛊', '灵涎蛊',
+                         '石皮蛊', '草傀蛊', '火苗蛊', '水箭蛊'];
+  function giftPoolLocal() { return LOCAL_GIFT_POOL.slice(); }
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
   var NAT = null;
@@ -299,6 +307,8 @@
         /* offline-0.5：占位 task 会让 openBounty() 走「已有任务」分支而不列榜；
            置 null，8 张本地任务由 boardFrame() 随快照下发。 */
         task: null,
+        /* v0.1.8：tasks 数组字段（最多 MAX_TASKS 条），老档 p.task 由迁移逻辑补进 */
+        tasks: [],
         logs: [
           '单机公测包 offline-0.5 已就绪（本地玩法内容已接上）',
           '点地图格可移动；工具条可收缩、可拖动',
@@ -308,7 +318,7 @@
         spar: null, regionFaction: '青茅山 · 单机公测',
         /* player.board 必须为 falsy：QM_RENDER_FRAME 里
            board=(m.player&&m.player.board)||m.board||null，空对象会挡住本地榜 */
-        board: null, giftPool: [], giftItem: '开窍礼盒', local: defaultLocal()
+        board: null, giftPool: giftPoolLocal(), giftItem: '开窍礼盒', local: defaultLocal()
       },
       world: { onlineCount: 1, date: '单机 · 第 1 天', moon: '新月',
                refreshKey: 'offline', days: 1, currentMerit: 0 },
@@ -334,6 +344,12 @@
           if (o.player.board && typeof o.player.board === 'object' &&
               !Array.isArray(o.player.board.items)) o.player.board = null;
           if (o.player.task && !o.player.task.id) o.player.task = null;
+          /* v0.1.8：老档 p.task（单对象）迁移进 p.tasks 数组，最多 3 条 */
+          if (!Array.isArray(o.player.tasks)) {
+            o.player.tasks = [];
+            if (o.player.task && o.player.task.id) o.player.tasks.push(o.player.task);
+          }
+          if (o.player.tasks.length > MAX_TASKS) o.player.tasks = o.player.tasks.slice(0, MAX_TASKS);
           if (!o.local) o.local = defaultLocal();
           /* offline-0.6 迁移：旧存档没有战斗契约字段，补齐后原面板才画得出技能位 */
           if (!Array.isArray(o.player.equipped) || !o.player.equipped.length)
@@ -762,11 +778,25 @@
     if (typeof L.lastSettledDay !== 'number')
       L.lastSettledDay = Math.floor(+((st.world || {}).days) || 1);
     if (!L.daySettlement) L.daySettlement = null;
-    /* 旧存档可能仍带「寒潭·老千八」：从同一套 E.WORLD 重取，不另写映射表 */
-    if (st.tile && typeof st.tile.name === 'string' && st.tile.name.indexOf('老千八') >= 0) {
+    /* v0.1.8：老档 p.task → p.tasks 的运行时兜底（与 loadState 同一套规则） */
+    if (st.player) {
+      if (!Array.isArray(st.player.tasks)) {
+        st.player.tasks = [];
+        if (st.player.task && st.player.task.id) st.player.tasks.push(st.player.task);
+      }
+      if (st.player.tasks.length > MAX_TASKS)
+        st.player.tasks = st.player.tasks.slice(0, MAX_TASKS);
+    }
+    /* v0.1.8：历史别名兜底统一交给 golden engine 的 tileName() / QM018_TILE()，
+       本地不再写任何地名映射表；两条链分叉就此收口。 */
+    if (st.tile && typeof st.tile.name === 'string') {
       try {
-        var EW = window.ENGINE;
-        if (EW && EW.tileWorld) st.tile.name = EW.tileWorld(st.tile.r, st.tile.c) || st.tile.name;
+        var EW = window.ENGINE || {};
+        var alias = (typeof window.QM018_TILE === 'function') ? window.QM018_TILE(st.tile.name)
+                  : (typeof EW.QM018_TILE === 'function') ? EW.QM018_TILE(st.tile.name) : null;
+        if (alias && alias !== st.tile.name) st.tile.name = alias;
+        else if (typeof EW.tileName === 'function')
+          st.tile.name = EW.tileName(st.tile.r, st.tile.c) || st.tile.name;
       } catch (e) { }
     }
     return L;
@@ -856,6 +886,21 @@
       if (arr.length > cap) arr.shift();
     } catch (e) { }
   }
+  /** v0.1.8：两特殊地块 r99c87 / r100c87 从 golden WORLD 读，不另写一份地名表。 */
+  function specialTilesLocal() {
+    var EW = window.ENGINE || {}, W = EW.WORLD || {}, out = {};
+    try {
+      var T = W.SPECIAL_TILES || W.specialTiles || W.TILES || {};
+      out['99,87'] = T['99,87'] || null;
+      out['100,87'] = T['100,87'] || null;
+      if (typeof EW.tileName === 'function') {
+        out['99,87'] = out['99,87'] || EW.tileName(99, 87) || null;
+        out['100,87'] = out['100,87'] || EW.tileName(100, 87) || null;
+      }
+    } catch (e) { }
+    return out;
+  }
+  /** 供 snapshotFrame() 下发：items 兼容旧渲染；tasks 按 v0.1.8 契约最多 3 条。 */
   /** 供 snapshotFrame() 下发：openBounty() 读 board.items 渲染 8 张本地榜。 */
   function boardFrame() {
     var L = localState();
@@ -865,6 +910,12 @@
         y.状态 = L.completed[x.id] ? '已完成' : '可接';
         return y;
       }),
+      /* v0.1.8：tasks 数组最多 3 条，取未完成的在前；字段与 items 同形 */
+      tasks: LOCAL_BOARD.filter(function (x) { return !L.completed[x.id]; })
+        .slice(0, MAX_TASKS).map(function (x) {
+          var y = {}; for (var k in x) y[k] = x[k];
+          y.状态 = '可接'; return y;
+        }),
       faction: '青茅山 · 本地榜',
       refresh: '本地悬赏榜 · 共 ' + LOCAL_BOARD.length + ' 张 · 不联网、不自动换纸',
       total: LOCAL_BOARD.length, 第一辑数: LOCAL_BOARD.length, 第二辑数: 0, 转数档: 1
@@ -1862,9 +1913,14 @@
                     var LC = localState(), PT = (S.state && S.state.player.task) || null;
                     var doneN = 0;
                      LOCAL_BOARD.forEach(function (x) { if (LC.completed[x.id]) doneN++; });
+                     var PL = (S.state && S.state.player) || {};
                      return { boardTotal: LOCAL_BOARD.length,
                               boardAvailable: LOCAL_BOARD.length - doneN,
                               boardCompleted: doneN,
+                              maxTasks: MAX_TASKS,
+                              tasksCount: Array.isArray(PL.tasks) ? PL.tasks.length : 0,
+                              giftPoolCount: giftPoolLocal().length,
+                              specialTiles: specialTilesLocal(),
                              completed: Object.keys(LC.completed).length,
                              taskId: PT ? PT.id : null, taskDone: PT ? !!PT.done : false,
                              kaiDone: LC.kaiDone, battle: !!LC.battle,

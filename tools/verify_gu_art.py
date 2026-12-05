@@ -76,6 +76,8 @@ for label, needle in [
 
 print("=== 2b) offline-0.3 基线（地图 / 界面 / 诊断 / 面板） ===")
 shim = (ROOT / "app/src/main/assets/offline-shim.js").read_text(encoding="utf-8")
+init_js = (ROOT / "app/src/main/assets/initial_stats.js").read_text(encoding="utf-8")
+align_py = (ROOT / "tools/align_golden.py").read_text(encoding="utf-8")
 engine = (ROOT / "app/src/main/assets/engine.js").read_text(encoding="utf-8")
 wf = (ROOT / ".github/workflows/offline-apk.yml").read_text(encoding="utf-8")
 head_scripts = re.findall(r"<script[^>]*>", h.split("</head>")[0])
@@ -285,7 +287,8 @@ ck("战斗帧喂回原渲染链路（player.fight / waitingAction / cfg.guSkills
    "p.waitingAction = !!s.waiting" in shim and
    "cfg.guSkills = guSkillsLocal()" in shim and
    "guSkills: guSkillsLocal()" in shim and
-   "equipped: ['月光蛊','溪流蛊','熊力蛊','灵涎蛊']" in shim)
+   "equipped: (I.equipped||" in shim and
+   "equipped: ['月光蛊', '溪流蛊', '熊力蛊', '灵涎蛊']" in init_js)
 ck("技能位 / 血条 / 真元 / 飘字 / 对手状态复用原面板",
    all(k in h for k in ('id="btAllyRow"','id="btEnemyRow"','btFloat(u.id','btStatusHTML(u)',
                         'openBtUnit(u','class="bt-bar hp"','gsk-grid')))
@@ -340,9 +343,11 @@ ck("0.8 地块改名 ⑪：engine.js 去掉全部「老千八」，PLACES/DEEP_T
    '"寒潭·深处"' in engine and '"寒潭·深处": true' in engine and
    '"寒潭·深处": "寒潭"' in engine)
 ck("0.8 数值 ⑬：初始档静态常量不变，未抄基准图后期存档数值",
-   "hp: 100, hpMax: 100" in shim and "zhenyuan: 50, zhenyuanMax: 50" in shim and
-   "exp: 0, expNeed: 100" in shim and
-   not re.search(r"(hpMax|expNeed)\s*:\s*(360|650)\b", shim))
+   "hp: 100, hpMax: 100" in init_js and "zhenyuan: 50, zhenyuanMax: 50" in init_js and
+   "exp: 0, expNeed: 100" in init_js and
+   "pick('hp',100)" in shim and "pick('expNeed',100)" in shim and
+   not re.search(r"\b(hpMax|zhenyuanMax|expNeed)\s*:\s*(360|590|650)\b",
+                 init_js.split("forbiddenLateSave")[0]))
 ck("0.8 日结 ⑭⑮：同源 ENGINE 公式 + 写存档 + 导入接续 + 即时 render()",
    all(("E.%s" % k) in shim for k in
        ("dailyExpGain","addExp","dailyRecover","canLevel","leftYears","zhenyuanMaxOf")) and
@@ -356,6 +361,89 @@ ck("0.8 报告 ⑯：dayBefore/dayAfter/expGainPerDay/daySettlement/type:day",
 ck("0.8 红线：零联网 / workflow 未改 / 自检只加严",
    "day_advance" not in wf and "INTERNET" not in h and
    "WebSocket" not in h and "qm012Net" not in h)
+# ---------------- offline-0.9：golden 整包对齐基建 ----------------
+ck("0.9 联机初始档静态常量表进 assets 且被 client.html 引入",
+   '<script src="initial_stats.js"></script>' in h and
+   "QM_INITIAL_STATS" in init_js and "hp: 100, hpMax: 100" in init_js and
+   "zhenyuan: 50, zhenyuanMax: 50" in init_js and "exp: 0, expNeed: 100" in init_js)
+ck("0.9 初始档未抄后期存档值（360/360、590/590、650/650、空窍1000）",
+   "forbiddenLateSave" in init_js and "qiaoCap: 1" in init_js and
+   not re.search(r"\b(hpMax|zhenyuanMax|expNeed|qiaoCap)\s*:\s*(360|590|650|1000)\b",
+                 init_js.split("forbiddenLateSave")[0]))
+ck("规则层 engine.js 零「老千八」残留：兼容 0.8 本地版 与 v0.1.8 golden 两种结构",
+   "老千八" not in engine and '"寒潭"' in engine and
+   (('"寒潭·深处": true' in engine and '"寒潭·深处": "寒潭"' in engine)
+    or ('tileName' in engine and 'QM018_TILE' in engine)))
+ck("0.9 整包对齐移植器可复放（以 golden 为输入，非逐条补差异）",
+   "def align(args)" in align_py and "NETWORK_BLOCKS" in align_py and
+   "def replace_connect(" in align_py and "def local_stubs()" in align_py and
+   "QM_RENDER_FRAME" in align_py and "QM_OFFLINE.intent" in align_py and
+   "engine.js" in align_py and "net_scan" in align_py)
+ck("0.9 被删模块 → 本地 stub 对照表落地（地址空串 / 意图同步分发 / 埋点 no-op / 回合本地 / 日结本地）",
+   all(k in align_py for k in ["qm012Net", "qm016Native", "qm017Tap", "qm014Telemetry",
+       "qm015Patch", "qm3lJs", "qmBuildJs", "QM_SERVER_URL = ''",
+       "qm014Report", "emitBattleFrame", "maybeSettleDay", "saveState"]))
+ck("v0.1.8 口径切换：0.9『两个正向更新白名单』已取消（立绘/地名由 golden 提供）",
+   "--art-mode" in align_py and 'choices=["golden", "local"]' in align_py and
+   "两个「正向更新白名单」取消" in align_py and
+   "golden_has_art" in align_py and
+   "local_functions_injected" in align_py and
+   "art_policy" in align_py and "不进热更" in align_py)
+ck("v0.1.8 engine.js 整份 golden：tileName / QM018_TILE / 老千八 0 三项校验",
+   "def engine_golden_checks" in align_py and
+   r're.search(r"\btileName\s*\("' in align_py and
+   '"QM018_TILE" in text' in align_py and
+   '"老千八" not in text' in align_py and
+   "--golden-engine" in align_py and "--engine-out" in align_py and
+   "engine_golden" in align_py and "baseline_complete" in align_py)
+ck("v0.1.8 通用联网块识别：不依赖硬编码 id，新模块不漏进 APK",
+   "def detect_network_blocks" in align_py and "NET_STRONG" in align_py and
+   "new_in_v018_deleted" in align_py and
+   "detected_network_blocks" in align_py)
+ck("v0.1.8 对齐范围 8 项已登记（不写长描述，逐屏用差异登记表）",
+   "ALIGNMENT_SCOPE" in align_py and "alignment_scope" in align_py and
+   all(k in align_py for k in ["战斗三页 Tab", "敌我卡片上移", "三列底栏",
+       "800×360", "tasks 数组最多 3 条", "开窍礼盒池", "r99c87", "r100c87"]))
+ck("v0.1.8 悬赏字段：tasks 最多 3 条 + 老档 p.task 迁移（不静默丢档）",
+   "var MAX_TASKS = 3" in shim and "tasks: LOCAL_BOARD.filter" in shim and
+   ".slice(0, MAX_TASKS)" in shim and
+   "if (!Array.isArray(o.player.tasks))" in shim and
+   "o.player.tasks.push(o.player.task)" in shim and
+   "tasks: []" in shim)
+ck("v0.1.8 开窍礼盒池 / 两特殊地块 / golden 别名兜底（本地不写地名映射）",
+   "LOCAL_GIFT_POOL" in shim and "giftPool: giftPoolLocal()" in shim and
+   "function specialTilesLocal()" in shim and "'99,87'" in shim and "'100,87'" in shim and
+   "window.QM018_TILE" in shim and "EW.tileName" in shim and
+   "st.tile.name.indexOf('老千八')" not in shim)
+ck("v0.1.8 报告带 maxTasks / tasksCount / giftPoolCount / specialTiles",
+   all(k in shim for k in ["maxTasks: MAX_TASKS", "tasksCount:",
+                           "giftPoolCount:", "specialTiles: specialTilesLocal()"]))
+ck("v0.1.8 红线：立绘不进热更 / 零权限 / 零第三方 SDK / 零联网代码",
+   "不进热更包、不进差量包" in align_py and
+   "uses-permission" not in MANIFEST.read_text(encoding="utf-8") and
+   "implementation" not in BUILD_GRADLE.read_text(encoding="utf-8") and
+   all(k not in h for k in ["<script id=\"qm012Net\"", "new WebSocket",
+                            "sock.onmessage", "hello_ack", "ws://8.138"]))
+ck("0.9 哑引用清零：无真元 0→50 falsy 兜底、无版本契约幽灵全局量",
+   "p.zhenyuan != null ? +p.zhenyuan : 50" in shim and
+   "st.player.zhenyuan != null ? +st.player.zhenyuan : 50" in shim and
+   not re.search(r"\+\s*(?:p|st\.player)\.zhenyuan\s*\|\|\s*50", shim) and
+   "window.QM_BUILD_ID||''" not in h and "build:'offline-local'" in h)
+ck("0.9 静默 return 分类：0 处依赖已删联网全局量的哑 return",
+   not re.search(r"if\s*\(\s*!\s*(?:NET|sock|QMApp|QM_BUILD_ID|qmBuildCheck)\b[^\n]*\)\s*return\s*;", h) and
+   "if(!el) return;" in h)
+ck("0.9 哑引用清零：comboWindowMs / dropCurve 有真实运行时消费点",
+   "function comboWindowOf()" in shim and "function dropMultiplier(round)" in shim and
+   "comboWindowMs: comboMs" in shim and "dropMultiplier: _mul" in shim and
+   "res.drop.元石 * _mul" in shim)
+ck("0.9 整包对齐产物零联网（演练报告已验证）",
+   "NET_WORDS" in align_py and "zero_network" not in align_py and
+   "new WebSocket" in align_py and "XMLHttpRequest" in align_py)
+ck("0.9 红线：日结 / 特效 / 意图全走本地，未加回 hello / sock / qm012Net",
+   all(k not in h for k in ["hello_ack", "sock.onmessage", "ws://8.138", "new WebSocket",
+       '<script id="qm012Net"', '<script id="qm016Native"', '<script id="qm017Tap"']) and
+   all(k not in shim for k in ["hello_ack", "new WebSocket", "sock.onmessage"]) and
+   "<script id=\"qm012Net\"" not in shim and "QM_OFFLINE.intent" in shim)
 ck("红线：workflow / settings.gradle / Java 仍未被本轮改动",
    wf_file.exists() and "tools/verify_gu_art.py" in wf_file.read_text(encoding="utf-8") and
    "QM_BATTLE" not in MAIN.read_text(encoding="utf-8"))
@@ -373,8 +461,10 @@ for r in scan:
     p = ROOT / r
     files = [p] if p.is_file() else [q for q in p.rglob("*") if q.is_file()]
     for f in files:
-        # 本脚本自身就是「关键词清单」，跳过以免自命中（它不是 APK 内容）
-        if f.name == "verify_gu_art.py":
+        # 开发期工具：本脚本是「联网关键词清单」，align_golden.py 是
+        # 「被删联网模块名清单」，两者都不进 APK，跳过以免自命中。
+        # APK 内容（app/src/main/assets、Java、Manifest、gradle、.github）仍全量扫描。
+        if f.name in ("verify_gu_art.py", "align_golden.py", "normalize_engine_names.py"):
             continue
         if f.suffix.lower() in (".webp", ".png", ".jpg", ".zip", ".jar"):
             continue
