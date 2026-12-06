@@ -618,6 +618,9 @@
     A.history.push(A.last); if (A.history.length > 8) A.history.shift();
     A.running = false;
     clearFx();
+    /* offline-0.15：移动落定后按「危险格 → 危险格」做本地遇敌 roll。
+       只在这一刻判一次，不改逐格补间、不改网格/zoom、不产生屏中日志。 */
+    if (!aborted) { try { tryLocalEncounter(A.from, { r: r, c: c }); } catch (e) { } }
     saveState();
     /* 不再 toast：屏中飘字 / 状态条全部去掉，保留当前格高亮与小地图光点 */
   }
@@ -637,29 +640,83 @@
   /* 本地图鉴：数据来自 art/gu_index.js（152 张蛊虫立绘），不走任何请求。
      过滤条件与既有 askCodex() 一致：转数 OR / 流派 OR / 组间 AND / 名称关键词。 */
   function codexFrame(q) {
-    var list = (window.GU_ART_LIST ? window.GU_ART_LIST() : []);
+    var E = window.ENGINE || {};
+    var artList = (window.GU_ART_LIST ? window.GU_ART_LIST() : []);
+    var artByName = {};
+    artList.forEach(function (x) { artByName[x.n] = x; });
+    /* offline-0.15：图鉴不再只有 152 张立绘索引。
+       v0.1.8 全量蛊虫数据本来就在同源 engine.js 里（api 已导出）：
+         ENGINE.GU_BATTLE.gu  —— 战斗表 1~5 转（488 条 + 旧表 8 条）
+         ENGINE.GU_EQUIP     —— 155 条「未收录 / pending」蛊
+       两者按名称去重合并，再用 art/gu_index.js 的 152 条覆盖立绘与转数/流派，
+       得到与联机版一致的全库条目数；名称/品阶/技能/图鉴索引/掉落权重同源。 */
+    var full = {};
+    function descOf(g) {
+      var a = (g && g.effects) || [];
+      return a.map(function (x) { return x.raw || x.type || ''; })
+              .filter(Boolean).slice(0, 3).join('；');
+    }
+    var btab = (E.GU_BATTLE && E.GU_BATTLE.gu) || {};
+    Object.keys(btab).forEach(function (nm) {
+      var g = btab[nm] || {};
+      full[nm] = {
+        名称: nm, 转数: Number(g.转数) || 1, 流派: g.流派 || '待校订',
+        描述: descOf(g), 技能: (g.effects || []).length,
+        真元: g.真元 == null ? null : g.真元, 冷却: g.冷却 == null ? null : g.冷却,
+        掉落权重: (E.CFG && E.CFG.DROP_RATE != null) ? E.CFG.DROP_RATE : null,
+        来源: '战斗表', 形态: '', 已获得: false, 立绘: 'lh_default.png'
+      };
+    });
+    var etab = E.GU_EQUIP || {};
+    Object.keys(etab).forEach(function (nm) {
+      if (full[nm]) return;
+      var g = etab[nm] || {};
+      full[nm] = {
+        名称: nm, 转数: 1, 流派: '待校订',
+        描述: g.挂起原因 ? String(g.挂起原因) : descOf(g),
+        技能: (g.effects || []).length, 真元: null, 冷却: null,
+        掉落权重: (E.CFG && E.CFG.DROP_RATE != null) ? E.CFG.DROP_RATE : null,
+        来源: '未收录表', 形态: '', 已获得: false, 立绘: 'lh_default.png'
+      };
+    });
+    Object.keys(artByName).forEach(function (nm) {
+      var a = artByName[nm];
+      var f = full[nm] || {
+        名称: nm, 描述: '', 技能: 0, 真元: null, 冷却: null,
+        掉落权重: null, 来源: '立绘索引'
+      };
+      f.转数 = a.r || f.转数 || 1;
+      f.流派 = a.dao || f.流派;
+      f.形态 = a.shape || '';
+      f.已获得 = true;
+      f.立绘 = (window.QM_ART ? window.QM_ART.url(a.f) : ('art/' + a.f));
+      full[nm] = f;
+    });
+    var list = Object.keys(full).map(function (nm) { return full[nm]; });
+    list.sort(function (a, b) {
+      return (Number(a.转数) - Number(b.转数)) ||
+             String(a.名称).localeCompare(String(b.名称), 'zh');
+    });
     var kind = String((q && q.kind) || '蛊虫');
     var zhuan = (q && q.zhuan) || [], schools = (q && q.schools) || [];
     var kw = String((q && q.q) || '').trim();
     var arr = list.filter(function (x) {
-      if (zhuan.length && zhuan.indexOf(x.r) < 0) return false;
+      if (zhuan.length && zhuan.indexOf(x.转数) < 0) return false;
       if (schools.length) {
         var hit = schools.some(function (s) {
-          return x.dao === s || String(x.dao || '').split(/[／\/]/)[0] === s;
+          return x.流派 === s || String(x.流派 || '').split(/[／\/、,，|｜]+/)[0] === s;
         });
         if (!hit) return false;
       }
-      if (kw && String(x.n).indexOf(kw) < 0 && String(x.dao).indexOf(kw) < 0) return false;
+      if (kw && String(x.名称).indexOf(kw) < 0 &&
+          String(x.流派).indexOf(kw) < 0 && String(x.描述).indexOf(kw) < 0) return false;
       return true;
-    }).map(function (x) {
-      return {
-        名称: x.n, 转数: x.r, 流派: x.dao || '待校订', 描述: '',
-        形态: x.shape || '', 已获得: true,
-        立绘: (window.QM_ART ? window.QM_ART.url(x.f) : ('art/' + x.f))
-      };
     });
     return { type: 'codex', kind: kind, items: arr,
-             total: list.length, count: arr.length, columns: 8, offline: true };
+             total: list.length, count: arr.length, columns: 8, offline: true,
+             fullCount: list.length, battleCount: Object.keys(btab).length,
+             equipCount: Object.keys(etab).length, artCount: artList.length,
+             lhCount: (window.QM_LH_COUNT || 0) };
   }
   /* offline-0.4：移动改为 rAF 逐格补间。
      修复前 intent() 只 logIntent + 重发同一份快照，r/c 日志在变但
@@ -698,8 +755,12 @@
       burnedDays: 14600,
       lastSettledDay: null,
       daySettlement: null,
-      skillCd: {}               // 技能冷却（本地契约字段）
-    };
+      skillCd: {},              // 技能冷却（本地契约字段）
+       /* offline-0.15：本地奖励写入闭环 / 遇敌冷却与保底 / 开窍首次触发去重 */
+       grantLog: {},             // 发奖留痕（随存档持久化，重进不丢也不重复发）
+       encounterState: { cd: 0, miss: 0 },   // ENGINE.encounter 的冷却与 pity 状态
+       kaiAutoShown: false       // 首次进入自动触发开窍大典，只弹一次
+     };
   }
   /* 本地悬赏任务表：8 条，含描述 / 目标 / 奖励 / 完成态字段。
      openBounty() 直接消费 boardFrame() 里的 items（第一辑字段结构不变）。 */
@@ -755,6 +816,110 @@
   ];
   /* 本地技能表：4 只原稿 1 转蛊，engine.js 的 GU_SKILLS / canCastGu 均返回可用。
      actPanelBuild() 直接消费 cfg.guSkills + me.equipped + E.canCastGu(n,me.zhuan)。 */
+
+  /* ================= offline-0.15：本地奖励写入闭环 =================
+     修复前：战斗结算只写 exp / stones 并弹「战斗结算」modal，
+       drop.材料（兽骨×2 / 兽肉×1 等）一个都没进背包；悬赏只写三个数值；
+       开窍只改天赋字段，giftPool / giftItem 是哑数据；日结没有发奖留痕。
+     联机版缺的是「服务端判完之后 → 写回背包/存档 → 下发 snapshot」这一步，
+     这里用本地等价实现：所有发奖路径统一走 grantLocal()，
+     按 v0.1.8 既有背包契约写 me.inventory（材料/食物/礼盒）与
+     me.bag（蛊虫，字符串数组），saveState() + renderFrame(0) 立刻可见，
+     grantLog 随存档持久化，同一结算只发一次，重进不丢也不重复。 */
+  function grantLocal(rw, source, key) {
+    var L = localState(), st = S.state, pl = st && st.player;
+    if (!pl || !rw) return { ok: false, added: [] };
+    L.grantLog = L.grantLog || {};
+    if (key && L.grantLog[key]) return { ok: true, dedup: true, added: [] };
+    var added = [];
+    function num(v) { var x = Number(v); return isFinite(x) ? x : 0; }
+    if (rw.元石) { pl.stones = num(pl.stones) + num(rw.元石); added.push('元石+' + num(rw.元石)); }
+    if (rw.功绩) {
+      pl.merit = num(pl.merit) + num(rw.功绩);
+      if (st.world) st.world.currentMerit = num(st.world.currentMerit) + num(rw.功绩);
+      added.push('功绩+' + num(rw.功绩));
+    }
+    if (rw.经验) { pl.exp = num(pl.exp) + num(rw.经验); added.push('经验+' + num(rw.经验)); }
+    pl.inventory = pl.inventory || {};
+    var mats = rw.材料 || rw.items || rw.inventory || null;
+    if (typeof mats === 'string') {
+      /* "兽骨×2" / "兽骨 x2" / "兽骨*2" / "兽骨" */
+      var mm = String(mats).match(/^(.+?)\s*(?:[×xX*]\s*(\d+))?$/);
+      if (mm) {
+        var mn = String(mm[1]).trim(), mq = Math.max(1, num(mm[2] || 1));
+        pl.inventory[mn] = num(pl.inventory[mn]) + mq;
+        added.push(mn + '×' + mq);
+      }
+    } else if (mats && typeof mats === 'object') {
+      Object.keys(mats).forEach(function (mn) {
+        var mq = Math.max(1, num(mats[mn]) || 1);
+        pl.inventory[mn] = num(pl.inventory[mn]) + mq;
+        added.push(mn + '×' + mq);
+      });
+    }
+    var gus = rw.蛊虫 || rw.gu || null;
+    if (gus) {
+      pl.bag = pl.bag || [];
+      (Array.isArray(gus) ? gus : [gus]).forEach(function (gn) {
+        if (gn) { pl.bag.push(String(gn)); added.push(String(gn) + '（蛊虫袋）'); }
+      });
+    }
+    if (rw.礼盒) {
+      var gn2 = String(rw.礼盒);
+      pl.inventory[gn2] = num(pl.inventory[gn2]) + 1;
+      added.push(gn2 + '×1');
+    }
+    if (rw.蛊虫袋) {
+      pl.guStock = pl.guStock || {};
+      var gn3 = String(rw.蛊虫袋);
+      pl.guStock[gn3] = num(pl.guStock[gn3]) + 1;
+      added.push(gn3 + '（待收入空窍）');
+    }
+    var gkey = key || ('g_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+    L.grantLog[gkey] = { source: source || '', added: added.slice(), ts: Date.now() };
+    saveState();
+    renderFrame(0);
+    return { ok: true, dedup: false, added: added };
+  }
+  window.QM_LOCAL_GRANT = grantLocal;   /* 验收探针：可直接查发奖结果 */
+
+  /* ================= offline-0.15：危险地块遇敌（消费 engine.js 现成判定） =================
+     规则层一字未改：直接调 ENGINE.encounter()，用它自己的
+     CFG.ENCOUNTER / ENC_NORMAL=0.40 / ENC_BOSS=0.15 / BOAR_CD=3 / BOAR_PITY=8，
+     含「危险格 → 危险格」口径、冷却按每次移动递减、深处才出首领、miss 保底。
+     fromTile / toTile 用 ENGINE.tileWorld() 取同源地形，随机源是本地 Math.random，
+     不请求任何服务端。命中后走既有 startLocalBattle() 本地战斗入口。 */
+  function tryLocalEncounter(from, to) {
+    var E = window.ENGINE, L = localState(), st = S.state;
+    if (!E || typeof E.encounter !== 'function' || !st || !from || !to) return null;
+    var f = '', g = '';
+    try {
+      f = (E.tileWorld ? E.tileWorld(from.r, from.c) : '') || '草地';
+      g = (E.tileWorld ? E.tileWorld(to.r, to.c) : '') || '草地';
+    } catch (e) { return null; }
+    L.encounterState = L.encounterState || { cd: 0, miss: 0 };
+    var res;
+    try {
+      res = E.encounter(f, g, L.encounterState, Math.random, null,
+                        (E.WORLD && E.WORLD.DEEP_TILES) || null);
+    } catch (e) { return null; }
+    L.encounterState.cd = res.cd;
+    L.encounterState.miss = res.miss;
+    L.lastEncounter = {
+      fromTile: f, toTile: g, checked: !!res.checked, hit: !!res.hit,
+      tier: res.tier || null, pity: !!res.pity, cd: res.cd, miss: res.miss,
+      rateNormal: res.rateNormal, rateBoss: res.rateBoss, ts: Date.now()
+    };
+    traceLocal(L.moveTrace, { type: 'encounter_roll', hit: !!res.hit, tier: res.tier || null }, 40);
+    if (res.hit) {
+      var kind = res.tier === 'boss' ? '野猪王' : null;
+      startLocalBattle('encounter', kind);
+      traceLocal(L.moveTrace, { type: 'encounter_battle', kind: kind || '野猪' }, 40);
+    }
+    saveState();
+    return L.lastEncounter;
+  }
+  window.QM_LOCAL_ENCOUNTER = tryLocalEncounter;   /* 验收探针 */
   var BATTLE_SKILLS = [
     { name:'月光蛊', cost:50, cooldown:1 },
     { name:'溪流蛊', cost:40, cooldown:1 },
@@ -1447,13 +1612,18 @@
       st.player.task.done = true;
       if (st.player.task.event) st.player.task.event.done = true;
     }
-    st.player.exp = (+st.player.exp || 0) + 12;
-    st.player.stones = (+st.player.stones || 0) + ((res.drop && res.drop.元石) || 0);
-    st.player.fight = null; st.player.waitingAction = false;
-    L.battle = null; L.battlePhase = 'settled';
-    /* offline-0.9：dropCurve 按回合取倍率参与本地掉落结算（首回合 1.00，不改既有数值） */
+    /* offline-0.15：先算倍率，再把【全部】奖励一次性写回背包与存档。
+       修复前只写 exp / stones，drop.材料 从来没进过 inventory，
+       所以「结算弹了获得奖励、背包却空着、重进也没了」。 */
     var _mul = dropMultiplier(L.battleRounds || 1);
     if (res.drop && res.drop.元石) res.drop.元石 = Math.max(1, Math.round(res.drop.元石 * _mul));
+    var _grant = grantLocal({
+      经验: 12,
+      元石: (res.drop && res.drop.元石) || 0,
+      材料: (res.drop && res.drop.材料) || null
+    }, 'battle', 'battle:' + (b.enemy || '') + ':' + (L.battleRounds || 0) + ':' + (b.source || '') + ':' + (b.round || 1));
+    st.player.fight = null; st.player.waitingAction = false;
+    L.battle = null; L.battlePhase = 'settled';
     L.lastSettlement = {
       type: 'battle', battleRounds: L.battleRounds || 0,
       frameSummary: L.frameSummary.slice(-60),
@@ -1467,7 +1637,9 @@
       (tid ? '委托「' + escLocal((st.player.task && st.player.task.name) || '') +
         '」已标记完成，回悬赏榜「提交并领取奖励」结算。<br>' : '') +
       '伤害 ' + res.damage + ' · 承伤 ' + res.taken + ' · 掉落 ' +
-      escLocal(JSON.stringify(res.drop || {})) + '<br>结算已写入本机存档。</div>' +
+      escLocal(JSON.stringify(res.drop || {})) + '<br>' +
+      '已入背包：' + escLocal((_grant.added || []).join('、') || '无') +
+      '<br>结算已写入本机存档，重进不丢。</div>' +
       '<div style="margin-top:9px;display:flex;gap:6px;flex-wrap:wrap">' +
       '<button class="mini" data-lclose>知道了</button>' +
       '<button class="mini" data-lreport>导出战斗态报告</button>' +
@@ -1582,16 +1754,19 @@
       return true;
     }
     var rw = T.reward || {};
-    st.player.stones = (+st.player.stones || 0) + (+rw.元石 || 0);
-    st.player.merit = (+st.player.merit || 0) + (+rw.功绩 || 0);
-    st.player.exp = (+st.player.exp || 0) + (+rw.经验 || 0);
-    st.world.currentMerit = (+st.world.currentMerit || 0) + (+rw.功绩 || 0);
+    /* offline-0.15：悬赏奖励也走同一套入包链路，并带一份本地材料，
+       让「结算后背包立刻有东西」在悬赏路径同样成立。 */
+    var _grant = grantLocal({
+      元石: rw.元石, 功绩: rw.功绩, 经验: rw.经验,
+      材料: T.奖励物品 || '兽骨×1'
+    }, 'bounty', 'bounty:' + (T.id || 'unknown'));
     if (T.id) L.completed[T.id] = true;
     st.player.task = null; L.taskId = null;
     saveState(); renderFrame(0);
     localModal('交 差 结 算', '<div class="kv" style="font-size:11px;line-height:1.9">' +
       '委托「' + escLocal(T.name) + '」已提交。<br>元石 +' + (+rw.元石 || 0) +
       ' · 功绩 +' + (+rw.功绩 || 0) + ' · 经验 +' + (+rw.经验 || 0) +
+      '<br>已入背包：' + escLocal((_grant.added || []).join('、') || '无') +
       '<br>完成态已写入本机存档，重复揭榜会提示已完成。</div>' +
       '<div style="margin-top:8px"><button class="mini" data-lclose>知道了</button></div>', bindClose);
     return true;
@@ -1641,6 +1816,11 @@
       document.body.classList.remove('qm-phase-world');
       document.body.classList.add('qm-phase-kai');
     } catch (e) { }
+    /* offline-0.15：client.html 的 syncPhase() 每 120ms 按 window.me.phase
+       toggle body class；只改 class 会被它在下一次 tick 覆盖回 world，
+       导致「自动触发了但 CSS 压缩/隐藏规则没生效」。这里同步权威 phase。 */
+    try { if (S.state && S.state.player) S.state.player.phase = 'kai'; } catch (e) { }
+    try { if (window.me) window.me.phase = 'kai'; } catch (e) { }
     renderLocalKai();
     return true;
   }
@@ -1699,11 +1879,19 @@
     st.player.talentRate = t.rate;
     st.player.seaRatio = t.sea;
     st.player.kai = { done:true, picked:i, results:k.results.slice() };
+    /* offline-0.15：开窍礼盒与任选蛊走同一套入包链路，
+       此前 giftPool / giftItem 只是挂在各处的哑数据，从未发放。 */
+    var _grant = grantLocal({
+      礼盒: st.player.giftItem || '开窍礼盒',
+      蛊虫: (st.player.giftPool && st.player.giftPool[0]) || '月光蛊'
+    }, 'kai', 'kai:once');
     L.kaiDone = true;
     localKaiLeave(false);
     localModal('开 窍 大 典 · 礼 成', '<div class="kv" style="font-size:11px;line-height:1.9">' +
       '选定天赋 <b>' + escLocal(t.name) + '</b><br>元海 ' + (t.sea * 100).toFixed(1) +
-      '% · 天赋日增 ' + (t.rate * 100).toFixed(1) + '%<br>已写入本机存档，开窍不可重刷。</div>' +
+      '% · 天赋日增 ' + (t.rate * 100).toFixed(1) + '%<br>' +
+      '礼成赐物：' + escLocal((_grant.added || []).join('、') || '无') +
+      '<br>已写入本机存档，开窍不可重刷。</div>' +
       '<div style="margin-top:8px"><button class="mini" data-lclose>返回青茅山</button></div>', bindClose);
     return true;
   }
@@ -1713,6 +1901,8 @@
       document.body.classList.remove('qm-phase-kai');
       document.body.classList.add('qm-phase-world');
     } catch (e) { }
+    try { if (S.state && S.state.player) S.state.player.phase = 'world'; } catch (e) { }
+    try { if (window.me) window.me.phase = 'world'; } catch (e) { }
     var el = document.getElementById('kai'); if (el) el.style.display = 'none';
     var w = document.getElementById('world'); if (w) w.style.display = 'block';
     renderFrame(0);
@@ -1765,7 +1955,7 @@
     localModal(names[ty] || '本 地 演 示',
       '<div class="kv" style="font-size:11px;line-height:1.9">该交互已由 QM_OFFLINE 本地接管，' +
       '不再出现「功能挂起」或空响应。<br><span style="color:var(--dim)">纯本机演示，' +
-      '不联网、不产生服务端裁决；需要完整规则请在正式工程复验。</span></div>' +
+      '不联网、不依赖在线判定；需要完整规则请在正式工程复验。</span></div>' +
       '<div style="margin-top:8px"><button class="mini" data-lclose>知道了</button></div>', bindClose);
     renderFrame(0);
     return true;
@@ -1850,6 +2040,20 @@
       } catch (e) { }
       renderFrame(0);
       saveState();
+      /* offline-0.15 · 第 3 项选方案 ①：对齐联机版「首次进入自动触发」。
+         去重口径：L.kaiDone（选完天赋后置 true，永不再触发，奖励只发一次）+
+         L.kaiAutoShown（本次启动只弹一次；中途点「稍后再来」后可用工具条
+         「开 窍 大 典」手动重进）。老档 kaiDone=true 直接跳过，不破存档。 */
+      setTimeout(function () {
+        try {
+          var LK = localState();
+          if (!LK.kaiDone && !LK.kaiAutoShown) {
+            LK.kaiAutoShown = true;
+            saveState();
+            localKaiOpen();
+          }
+        } catch (e) { }
+      }, 320);
       try {
         var st = document.getElementById('status');
         if (st) st.textContent = '单机公测 · 本地快照 · 无服务器';
@@ -1932,6 +2136,9 @@
                               maxTasks: MAX_TASKS,
                               tasksCount: Array.isArray(PL.tasks) ? PL.tasks.length : 0,
                               giftPoolCount: giftPoolLocal().length,
+     grantLogCount: Object.keys((localState().grantLog || {})).length,
+     lastEncounter: localState().lastEncounter || null,
+     codexFullCount: codexFrame({ kind: '蛊虫' }).total,
                               specialTiles: specialTilesLocal(),
                              completed: Object.keys(LC.completed).length,
                              taskId: PT ? PT.id : null, taskDone: PT ? !!PT.done : false,
@@ -2098,14 +2305,16 @@
       BAR.userMoved = true; BAR.pinned = true;
     }
 
-    var bar = el('div', '');
+    /* 双保险：即使 <style id="qmBarCss"> 被某次 golden 对齐再次带走，
+       position:fixed + 顶层 z-index 也不会让面板退回文档流被容器裁切。 */
+    var bar = el('div', 'position:fixed;z-index:2147483000;box-sizing:border-box;max-width:92vw');
     bar.id = 'qmOfflineBar';
 
     /* --- 标题栏（拖拽把手） --- */
     var head = el('div', '');
     head.className = 'qm-bar-head';
     head.id = 'qmBarHead';
-    var title = el('span', '', '蛊仙传 · 单机公测 offline-0.5');
+    var title = el('span', '', '蛊仙传 · 单机公测 ' + appVersionLocal());
     title.className = 'qm-bar-title';
     var grip = el('span', '', '⠿');
     grip.className = 'qm-bar-grip';
@@ -2163,6 +2372,9 @@
       api.exportBugReport();
       toastLocal('Bug 报告已交给系统文件选择器（本机 ' + BUGS.length + ' 条）');
     }));
+    row.appendChild(btn('开 窍 大 典', function () {
+      window.QM_OFFLINE.intent({ type: 'kai_open' });
+    }));
     row.appendChild(btn('隐私说明', function () {
       if (NAT && NAT.showPrivacy) { callVoid('showPrivacy'); return; }
       window.alert('纯离线单机：不申请任何权限、不联网、不采集；进度与错误日志仅存本机，只有你主动导出才生成文件。');
@@ -2212,7 +2424,8 @@
     function applyFold() {
       bar.classList.toggle('qm-bar-folded', !!BAR.folded);
       fold.textContent = BAR.folded ? '展开 ▸' : '收起 ▾';
-      title.textContent = BAR.folded ? '⚙ 反馈 / Bug' : '蛊仙传 · 单机公测 offline-0.5';
+      title.textContent = BAR.folded ? '⚙ 反馈 / Bug'
+        : ('蛊仙传 · 单机公测 ' + appVersionLocal());
       fold.title = BAR.folded ? '展开反馈面板' : '收起反馈面板';
       try { store.set('bar_folded_v4', BAR.folded ? '1' : '0'); } catch (e) { }
       if (BAR.folded) {
