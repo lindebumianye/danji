@@ -1,0 +1,430 @@
+{
+  "meta": {
+    "edition": "offline-beta",
+    "version": "offline-0.4",
+    "exported_at": 1796400865395,
+    "device": {
+      "brand": "vivo",
+      "model": "V2425A",
+      "android": "17",
+      "sdk": 37,
+      "abi": "arm64-v8a",
+      "app": "offline-0.4"
+    },
+    "bug_count": 0,
+    "log_count": 3,
+    "renderFrameCount": 21,
+    "lastFrameTs": 1796400864898,
+    "lastFrameType": "codex",
+    "readyState": "complete",
+    "animFrames": 12,
+    "posFrom": {
+      "r": 80,
+      "c": 120
+    },
+    "posTo": {
+      "r": 86,
+      "c": 128
+    },
+    "frameIntervalMs": 23.3,
+    "frameIntervalsMs": [
+      23,
+      26,
+      24,
+      23,
+      23,
+      24,
+      19,
+      22,
+      30,
+      21,
+      21
+    ],
+    "animDurationMs": 220,
+    "animPathLen": 9,
+    "animAborted": false,
+    "animHistory": [
+      {
+        "type": "move",
+        "posFrom": {
+          "r": 80,
+          "c": 120
+        },
+        "posTo": {
+          "r": 86,
+          "c": 128
+        },
+        "pathLen": 9,
+        "animFrames": 12,
+        "durationMs": 220,
+        "frameIntervalMs": 23.3,
+        "frameIntervalsMs": [
+          23,
+          26,
+          24,
+          23,
+          23,
+          24,
+          19,
+          22,
+          30,
+          21,
+          21
+        ],
+        "aborted": false,
+        "ts": 1796400864403
+      }
+    ],
+    "tuningConsumed": {
+      "moveAnimMs": 220,
+      "hitFlashMs": 120,
+      "cameraShakeMs": 180,
+      "attackWindupMs": 260
+    },
+    "diagnostics": {
+      "renderFrameCount": 21,
+      "lastFrameTs": 1796400864898,
+      "lastFrameType": "codex",
+      "readyState": "complete",
+      "earlyStartedAt": 1796400861570,
+      "earlyErrors": [],
+      "earlyRejections": [],
+      "earlyReadyStates": [],
+      "containers": [
+        {
+          "id": "login",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 12,
+          "hidden": false
+        },
+        {
+          "id": "world",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 2,
+          "hidden": false
+        },
+        {
+          "id": "kai",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 7,
+          "hidden": false
+        },
+        {
+          "id": "mapGrid",
+          "exists": true,
+          "display": "grid",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 169,
+          "hidden": false
+        },
+        {
+          "id": "panel",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 20,
+          "hidden": false
+        },
+        {
+          "id": "tilebar",
+          "exists": true,
+          "display": "grid",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 3,
+          "hidden": false
+        },
+        {
+          "id": "miniWrap",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 3,
+          "hidden": false
+        },
+        {
+          "id": "qmOfflineBar",
+          "exists": true,
+          "display": "flex",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 2,
+          "hidden": false
+        },
+        {
+          "id": "refineBar",
+          "exists": false,
+          "display": "missing",
+          "w": 0,
+          "h": 0
+        },
+        {
+          "id": "cxDetail",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 1,
+          "hidden": true
+        },
+        {
+          "id": "modal",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 1,
+          "hidden": false
+        },
+        {
+          "id": "log",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "mapTitle",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "tbName",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "tbDesc",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "status",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        }
+      ],
+      "canvases": [
+        {
+          "id": "miniMap",
+          "exists": true,
+          "width": 176,
+          "height": 128,
+          "clientWidth": 0,
+          "clientHeight": 0,
+          "rectW": 176,
+          "rectH": 128,
+          "cssWidth": "",
+          "cssHeight": "",
+          "display": "block"
+        },
+        {
+          "id": "bmCanvas",
+          "exists": true,
+          "width": 300,
+          "height": 150,
+          "clientWidth": 0,
+          "clientHeight": 0,
+          "rectW": 176,
+          "rectH": 128,
+          "cssWidth": "",
+          "cssHeight": "",
+          "display": ""
+        }
+      ],
+      "resourceFailures": [],
+      "anim": {
+        "running": false,
+        "privacyOk": true,
+        "hidden": false,
+        "animFrames": 12,
+        "posFrom": {
+          "r": 80,
+          "c": 120
+        },
+        "posTo": {
+          "r": 86,
+          "c": 128
+        },
+        "posNow": {
+          "r": 86,
+          "c": 128
+        },
+        "pathLen": 9,
+        "durationMs": 220,
+        "frameIntervalMs": 23.3,
+        "last": {
+          "type": "move",
+          "posFrom": {
+            "r": 80,
+            "c": 120
+          },
+          "posTo": {
+            "r": 86,
+            "c": 128
+          },
+          "pathLen": 9,
+          "animFrames": 12,
+          "durationMs": 220,
+          "frameIntervalMs": 23.3,
+          "frameIntervalsMs": [
+            23,
+            26,
+            24,
+            23,
+            23,
+            24,
+            19,
+            22,
+            30,
+            21,
+            21
+          ],
+          "aborted": false,
+          "ts": 1796400864403
+        },
+        "history": [
+          {
+            "type": "move",
+            "posFrom": {
+              "r": 80,
+              "c": 120
+            },
+            "posTo": {
+              "r": 86,
+              "c": 128
+            },
+            "pathLen": 9,
+            "animFrames": 12,
+            "durationMs": 220,
+            "frameIntervalMs": 23.3,
+            "frameIntervalsMs": [
+              23,
+              26,
+              24,
+              23,
+              23,
+              24,
+              19,
+              22,
+              30,
+              21,
+              21
+            ],
+            "aborted": false,
+            "ts": 1796400864403
+          }
+        ],
+        "fx": {
+          "flashMs": 120,
+          "shakeMs": 180,
+          "windupMs": 260
+        }
+      },
+      "toolbar": {
+        "folded": true,
+        "left": null,
+        "top": null,
+        "dragging": false,
+        "userMoved": false,
+        "pinned": false
+      }
+    },
+    "note": "【沙盒模拟样例 · 非真机】字段结构与 offline-0.4 真机导出一致。jsdom 的 rAF 约 20~25ms/帧，故 220ms 得 10 帧；真机 60Hz VSYNC 约 13 帧。请以飞行模式实测为准。",
+    "sandbox_sample": true
+  },
+  "bugs": [],
+  "recent_log": [
+    {
+      "type": "move_path",
+      "r": 86,
+      "c": 128,
+      "t": 1796400864116
+    },
+    {
+      "type": "use_gu",
+      "gu": "月光蛊",
+      "t": 1796400864537
+    },
+    {
+      "type": "codex_query",
+      "t": 1796400864897
+    }
+  ],
+  "feedback": [],
+  "tuning": {
+    "hitFlashMs": 120,
+    "cameraShakeMs": 180,
+    "moveAnimMs": 220,
+    "attackWindupMs": 260,
+    "comboWindowMs": 420,
+    "dropCurve": [
+      1,
+      0.72,
+      0.5,
+      0.34
+    ],
+    "artBase": "art/",
+    "logLimit": 200
+  }
+}

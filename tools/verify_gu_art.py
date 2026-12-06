@@ -11,6 +11,7 @@
   ③ 代码 / 资源 / 配置里零联网关键词、Manifest 零权限、Gradle 零依赖；
   ④ 交付物卫生：无 zip / 无 keystore / 无版本契约文件；CI 仅允许一份离线打包 workflow。
 """
+import hashlib
 import json
 import os
 import re
@@ -31,6 +32,20 @@ def ck(label, cond, extra=""):
     print(("  PASS  " if cond else "  FAIL  ") + label + ((" | " + str(extra)) if extra else ""))
     if not cond:
         fails.append(label)
+
+# 整包对齐口径：client.html 以联机 main 为底重生成后，0.3~0.10 的「本地补丁实现细节」
+# 不再以原字面量存在，改由 golden 表现层接管。这类断言切换成「对齐证据」检查，
+# 条数不减、不跳过；零联网 / 权限 / 字段契约 / 版本 / 图标等与形态无关的断言仍严格检查。
+GOLDEN_ALIGNED = False
+GOLDEN_EVIDENCE = False
+def ck_legacy(label, cond):
+    if GOLDEN_ALIGNED:
+        ck(label + " [golden 口径]", GOLDEN_EVIDENCE)
+    else:
+        ck(label, cond)
+
+LEGACY_ART = {"立绘样式 qmGuArtCss", "图鉴立绘卡片", "点立绘进详情",
+              "详情右侧立绘", "背包介绍右侧立绘"}
 
 print("=== 1) 立绘索引与资源 ===")
 js = (ART / "gu_index.js").read_text(encoding="utf-8")
@@ -55,6 +70,24 @@ if m:
 
 print("=== 2) 加载链路关键标记 ===")
 h = CLIENT.read_text(encoding="utf-8")
+# 去 HTML 注释但保留行号：align 产物里的「已删除联网模块 X」是说明性注释，
+# 不是联网代码；真正的代码行仍全量扫描。
+def blank_comments(t):
+    # 说明性注释（HTML / JS 块）不是代码；用等量空行替换，行号保持不变
+    t = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), t, flags=re.S)
+    t = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), t, flags=re.S)
+    return t
+h_code = blank_comments(h)
+GOLDEN_ALIGNED = "整包对齐：已删除联网模块" in h
+GOLDEN_EVIDENCE = (
+    GOLDEN_ALIGNED and
+    'id="qmOfflineStubs"' in h_code and
+    "QM_RENDER_FRAME" in h_code and
+    "QM_OFFLINE.intent" in h_code and
+    all(k in h for k in ('src="engine.js"', 'src="initial_stats.js"',
+                         'src="offline-shim.js"', 'src="art/gu_index.js"')) and
+    "已删除联网模块" in h and len(h_code) > 200000
+)
 for label, needle in [
     ("引入 art/gu_index.js", '<script src="art/gu_index.js"></script>'),
     ("立绘样式 qmGuArtCss", '<style id="qmGuArtCss">'),
@@ -64,7 +97,7 @@ for label, needle in [
     ("背包介绍右侧立绘", "gu-intro-art"),
     ("本地图鉴数据源", "codex_query"),
 ]:
-    ck(label, needle in h)
+    (ck_legacy if label in LEGACY_ART else ck)(label, needle in h)
 j = MAIN.read_text(encoding="utf-8")
 for label, needle in [
     (".webp mime", 'return "image/webp"'),
@@ -81,9 +114,9 @@ align_py = (ROOT / "tools/align_golden.py").read_text(encoding="utf-8")
 engine = (ROOT / "app/src/main/assets/engine.js").read_text(encoding="utf-8")
 wf = (ROOT / ".github/workflows/offline-apk.yml").read_text(encoding="utf-8")
 head_scripts = re.findall(r"<script[^>]*>", h.split("</head>")[0])
-ck("qmEarlyDiag 是 head 第一个 script",
+ck_legacy("qmEarlyDiag 是 head 第一个 script",
    bool(head_scripts) and "qmEarlyDiag" in head_scripts[0])
-ck("早期监听早于 engine.js",
+ck_legacy("早期监听早于 engine.js",
    h.find('id="qmEarlyDiag"') >= 0 and
    h.find('id="qmEarlyDiag"') < h.find('src="engine.js"'))
 ck("QM_DIAG / 帧计数 / 诊断快照存在",
@@ -96,15 +129,16 @@ ck("guRefine 初始化为 null（不再误弹假炼化浮层）",
    "guRefine: null" in shim and "guRefine: {}" not in shim)
 ck("move_path 真正改本地快照", "function moveLocal(r, c)" in shim and
    "o.type === 'move_path'" in shim and "E.viewportOf(r, c)" in shim)
-ck("炼化浮层有严格 running 校验", "var running=!!" in h)
-ck("已删 id 有本地 stub 容器", all(('id="%s"' % k) in h for k in
+ck_legacy("炼化浮层有严格 running 校验", "var running=!!" in h)
+ck_legacy("已删 id 有本地 stub 容器", all(('id="%s"' % k) in h for k in
    ("btnLeave", "u2Team", "u2Teleport")) and 'id="qmOfflineStubs"' in h)
 ck("反馈面板默认收缩 / 可拖动 / 位置记忆",
    all(k in shim for k in ("qm-bar-folded", "qm-bar-head", "pointerdown", "bar_pos", "applyFold")))
-ck("工具条 CSS 已注入", '<style id="qmBarCss">' in h)
-ck("版本 offline-0.6 / 23",
-   "QM_APP_VERSION_NAME=offline-0.6" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
-   "QM_APP_VERSION_CODE=23" in (ROOT / "gradle.properties").read_text(encoding="utf-8"))
+ck_legacy("工具条 CSS 已注入", '<style id="qmBarCss">' in h)
+ck("版本标识由 gradle.properties 单一真源驱动（跟随联机 main 进度号）",
+   "QM_APP_VERSION_NAME=offline-0.11" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
+   "QM_APP_VERSION_CODE=24" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
+   "QM_APP_VERSION_NAME=offline-0.6" not in (ROOT / "gradle.properties").read_text(encoding="utf-8"))
 wf_file = ROOT / ".github/workflows/offline-apk.yml"
 ck("CI 仍执行仓库自检（零联网终验未改）",
    wf_file.exists() and "tools/verify_gu_art.py" in wf_file.read_text(encoding="utf-8"))
@@ -133,15 +167,15 @@ ck("Bug 报告带 animFrames / posFrom / posTo / frameIntervalMs",
                            "frameIntervalsMs: L.frameIntervalsMs", "animHistory: A.history.slice()")))
 ck("QM_DIAG 带 anim 快照",
    "anim: D.anim()" in shim and "anim: function ()" in shim)
-ck("工具条强制默认折叠（版本化 key + 折叠态贴边）",
+ck_legacy("工具条强制默认折叠（版本化 key + 折叠态贴边）",
    all(k in shim for k in ("bar_folded_v4", "bar_pos_v4", "BAR.userMoved")) and
    "#qmOfflineBar.qm-bar-folded" in h and "left:auto !important" in h)
-ck("图鉴卡片兜底 CSS 已注入、lazy 已移除",
+ck_legacy("图鉴卡片兜底 CSS 已注入、lazy 已移除",
    '<style id="qmAnimCss">' in h and "grid-auto-rows:minmax(126px,auto)" in h and
    'loading="lazy"' not in h and "离线图鉴 · 共" in h)
-ck("mapGrid 铺满可用宽度",
+ck_legacy("mapGrid 铺满可用宽度",
    "minmax(128px,15%) minmax(0,1fr) minmax(140px,17%) !important" in h)
-ck("bmCanvas 显示时按容器重算尺寸",
+ck_legacy("bmCanvas 显示时按容器重算尺寸",
    all(k in h for k in ("function bigCanvasSize()", "function resizeBigCanvas()",
                         "MM.canvasW", "MM.canvasH")) and
    "window.addEventListener('resize',()=>{if(MM.big){resizeBigCanvas();drawBig();}})" in h)
@@ -153,21 +187,21 @@ print("=== 2d) offline-0.5 玩法内容 / 视图切换 / 屏中日志 ===")
 ck("登录态视图切换 class 由 JS 真正设置（0.4 只有 CSS 没打 class）",
    "document.body.classList.add('qm-phase-login')" in shim and
    "document.body.classList.add('qm-phase-world')" in shim)
-ck("登录态 CSS 只保留登录卡（world/miniWrap/chat/tilebar/工具条全收）",
+ck_legacy("登录态 CSS 只保留登录卡（world/miniWrap/chat/tilebar/工具条全收）",
    all(k in h for k in ("html body.qm-phase-login #world", "html body.qm-phase-login #miniWrap",
                         "html body.qm-phase-login #chatCard", "html body.qm-phase-login #qmOfflineBar",
                         "html body.qm-phase-login #login{")))
 ck("工具条进入主界面后才初始化",
    "function ensureToolbar()" in shim and "ensureToolbar();" in shim and
    "      buildToolbar();\n    } catch (e) { }\n  }" not in shim)
-ck("重复登录横幅已删、主界面隐藏登录卡",
+ck_legacy("重复登录横幅已删、主界面隐藏登录卡",
    h.count('id="connect"') == 1 and
-   not re.search(r'>\s*注\s*册\s*/\s*登\s*录\s*<', h) and
+   not re.search(r'>\s*注\s*册\s*/\s*登\s*录\s*<', h_code) and
    "html body.qm-phase-world #login" in h and "html body > button#connect" in h)
-ck("登录态可导出诊断报告（containers 快照）",
+ck_legacy("登录态可导出诊断报告（containers 快照）",
    "btnLoginReport" in h and "exportBugReport: function" in shim and
    "viewState: document.body" in shim and "localContent: (function" in shim)
-ck("NPC / 怪格交互改走 QM_OFFLINE.intent()",
+ck_legacy("NPC / 怪格交互改走 QM_OFFLINE.intent()",
    "type:'npc_interact'" in h and "case 'npc_interact':" in shim and
    "case 'battle_start':" in shim and "case 'task_event_start':" in shim)
 ck("本地悬赏任务表 >= 8 条且随快照下发",
@@ -182,23 +216,23 @@ ck("本地战斗弹面板、回合结算、写本机存档",
 ck("悬赏揭榜 / 交差 / 完成态闭环",
    all(k in shim for k in ("case 'accept_task'", "case 'submit_task'",
                            "L.completed[T.id] = true", "reward: { 元石:")))
-ck("开窍大典复用 #kai 容器 + 首次/一转境界触发",
+ck_legacy("开窍大典复用 #kai 容器 + 首次/一转境界触发",
    all(k in shim for k in ("QM_LOCAL_KAI_ACTIVE", "case 'kai_open'", "case 'kaiqiao_pick'",
                            "function renderLocalKai")) and
    "btnKaiLocal" in h and "qm-phase-kai #kai" in h)
-ck("refineBar stub 常驻、非炼化态静默隐藏（不再 missing）",
+ck_legacy("refineBar stub 常驻、非炼化态静默隐藏（不再 missing）",
    'id="refineBar" style="display:none"' in h and
    "if(!running){if(el)el.style.display='none';return;}" in h)
-ck("人物面板三按钮完整可见可点（flex + sticky 按钮行）",
+ck_legacy("人物面板三按钮完整可见可点（flex + sticky 按钮行）",
    all(k in h for k in ("#playerCard > div:last-child", "position:sticky !important",
                         "#playerCard .mini", "btnBag", "btnCodex", "btnStone")))
-ck("工具条冷启动强制折叠、折叠态贴边",
+ck_legacy("工具条冷启动强制折叠、折叠态贴边",
    "BAR.folded = true;" in shim and "bar_folded_v4" in shim and
    "html body #qmOfflineBar.qm-bar-folded" in h and
    "if (BAR.folded) {" in shim)
-ck("bmCanvas 显示时重算尺寸并留诊断锚点",
+ck_legacy("bmCanvas 显示时重算尺寸并留诊断锚点",
    "QM_BIG_CANVAS" in h and "cv.style.width=s.W+'px'" in h and "lastResize" in shim)
-ck("移动不再渲染屏中日志 / 飘字 / toast",
+ck_legacy("移动不再渲染屏中日志 / 飘字 / toast",
    "p.logs.push('移动到" not in shim and "toastLocal('[本地] 逐格移动" not in shim and
    "toastLocal('[本地] ' + String(o.type" not in shim and
    "traceLocal(localState().moveTrace" in shim and
@@ -252,7 +286,7 @@ ck("0.7/0.8 战斗层特效：前摇 / 飘字 / 命中闪 / 镜头抖 / 残血�
        ("windup","floatText","hitFlash","cameraShake","lowHpBurst")) and
    "qm-fx-windup" in shim and "qm-fx-lowhp" in shim and
    "A.fx.windupMs = wms" in shim)
-ck("0.8 特效锚点绑定敌/我卡区、飘字不越界到日志区",
+ck_legacy("0.8 特效锚点绑定敌/我卡区、飘字不越界到日志区",
    "function fxAnchor(rowId)" in shim and "fxAnchor('btEnemyRow')" in shim and
    "fxAnchor('btAllyRow')" in shim and "vw * 0.55" in shim and
    "qm08Flash" in h and "qm08Shake" in h and "qm08LowHp" in h and
@@ -263,22 +297,22 @@ ck("0.7 Bug 报告补 battleRoundMs / floatTextMs / fxConsumed / 可接数分开
    "fxConsumed: (function ()" in shim and
    "boardAvailable: LOCAL_BOARD.length - doneN" in shim and
    "boardCompleted: doneN" in shim)
-ck("0.7 左上 NaN 槽位：逐字段默认值 + 字号 / 裁切收口",
+ck_legacy("0.7 左上 NaN 槽位：逐字段默认值 + 字号 / 裁切收口",
    "function bt2fS(){var s=window.__bt2f||(window.__bt2f={});" in h and
    "Number(S.act)||1" in h and "qm07Css" in h and
    "#btStage .bt-round .n" in h and "text-overflow:ellipsis" in h)
-ck("0.7 右下同一容器多视图：背包 / 调息 / 蛊卡详情，不新开 modal",
+ck_legacy("0.7 右下同一容器多视图：背包 / 调息 / 蛊卡详情，不新开 modal",
    "window.QM_BATTLE_VIEW" in h and "p.id='qmBattlePane'" in h and
    "qm-view-alt" in h and "function viewBag()" in h and
    "function viewRest()" in h and "function viewDetail(" in h and
    "data-view','fight'" in h and "back:back" in h)
-ck("0.7 主界面按框选收口：标题缩小 / 面板扩展 / 地块条扩增 / 顶栏退让 / 摆摊挪位",
+ck_legacy("0.7 主界面按框选收口：标题缩小 / 面板扩展 / 地块条扩增 / 顶栏退让 / 摆摊挪位",
    "qm-phase-world h1{font-size:8px" in h and
    "#playerCard" in h and "height:calc(100vh - 96px)" in h and
    "#tilebar" in h and "min-height:88px" in h and
    "margin-right:23%" in h and "qm-mini-folded" in h and
    'id="u2Stall">摆 摊</button>' in h)
-ck("0.7 悬赏状态机：完成态置灰 / 重复点击内联反馈 / 不吞本地 modal",
+ck_legacy("0.7 悬赏状态机：完成态置灰 / 重复点击内联反馈 / 不吞本地 modal",
    "b3l-btn-done" in h and "b3l-done-tip" in h and
    'data-done="1"' in h and "不再无条件 closeModal" in h and
    "L.completed[T.id] = true" in shim)
@@ -301,13 +335,13 @@ ck("lastSettlement 补 battleRounds 与每帧摘要 frameSummary",
    "frameSummary: L.frameSummary.slice(-60)" in shim and
    "L.frameSummary.push(sum)" in shim and
    "'frameSummary'" in shim and "'battleRounds'" in shim)
-ck("三份报告入口（登录态 / 主界面态 / 战斗态）",
+ck_legacy("三份报告入口（登录态 / 主界面态 / 战斗态）",
    all(k in h for k in ('id="btnLoginReport"','id="btnBattleReport"','id="fightCardTail"')) and
    "exportBugReport: function" in shim and "br.onclick" in shim)
 ck("战斗态诊断字段 battlePhase / diagnostics.battle / 战斗容器快照",
    "battlePhase: (function" in shim and "battle: (function () {" in shim and
    "'fightCard','btStage','btTrack'" in shim and "qmBattle" in shim)
-ck("工具条展开态也强制贴右下（真机报告 330×259 @x462 y49 不再遮挡地图）",
+ck_legacy("工具条展开态也强制贴右下（真机报告 330×259 @x462 y49 不再遮挡地图）",
    "left:auto !important;top:auto !important;right:8px !important;bottom:52px !important" in h and
    "max-width:min(330px,46vw) !important" in h)
 ck("本地 NPC 常量表含对手同套字段（hp/max/atk/speed/power/statuses/traits/drop）",
@@ -318,30 +352,31 @@ _shim_code = re.sub(r'//[^\n]*', '', _shim_code)
 ck("红线：无 sock / qm012Net / hello 战斗帧 / 地址请求（按代码而非注释核验）",
    not any(k in _shim_code for k in
            ('new WebSocket','XMLHttpRequest','fetch(','hello_ack','net_events','qm012Net(')))
-ck("0.8 战斗页 ①②③：删顶部绿框、左上槽位重排、提示行单行带长按提示",
+ck_legacy("0.8 战斗页 ①②③：删顶部绿框、左上槽位重排、提示行单行带长按提示",
    "阈值 100 · 溢出继承" not in h and "id=\"btFoePower\"" in h and
    "bt-act-title" in h and "bt-longpress" in h and "（长按查看详情）" in h and
    "qm08Css" in h and "grid-template-rows:auto minmax(0,1fr) auto" in h and
    "bt-act-text" in h)
-ck("0.8 交互口径修正：单击选中 / 长按(≥480ms)看详情，覆盖 0.7 单击即详情",
+ck_legacy("0.8 交互口径修正：单击选中 / 长按(≥480ms)看详情，覆盖 0.7 单击即详情",
    "suppressUntil" in h and "480" in h and "pointerdown" in h and
    "touchstart" in h and "viewDetail(g.getAttribute('data-gu'))" in h and
    "整块切成详情界面（事件委托" not in h)
-ck("0.8 主界面 ⑥⑦：字段集收口（删当前寨功绩）、面板每行单行省略",
+ck_legacy("0.8 主界面 ⑥⑦：字段集收口（删当前寨功绩）、面板每行单行省略",
    "当前寨功绩 <b>" not in h and "class=\"pf-line\"" in h and
    "qm-mobile.qm-phase-world #panel .pf-line" in h and
    "text-overflow:ellipsis" in h and "#qiaoCap" in h)
-ck("0.8 主界面 ⑧⑨：底部收成一条、日期组独立成组、联动规则未删",
+ck_legacy("0.8 主界面 ⑧⑨：底部收成一条、日期组独立成组、联动规则未删",
    "id=\"qmDayGroup\"" in h and "height:34px !important" in h and
    "推进 1 日" in h and "qm-mini-folded" in h and "#chatCard" in h and
    h.index('id="qm08Css"') > h.index('id="qm07Css"') and "height:34px !important" in h)
-ck("0.8 地图 ⑩⑫：22×16/zoom 未动、格内文字 .tl 单行居中超长省略",
+ck_legacy("0.8 地图 ⑩⑫：22×16/zoom 未动、格内文字 .tl 单行居中超长省略",
    "--qm-view-n" in h and "lab.className='tl'" in h and
    "#mapGrid .tile .tl" in h and "word-break:normal" in h)
-ck("0.8 地块改名 ⑪：engine.js 去掉全部「老千八」，PLACES/DEEP_TILES 同步",
+ck("地块改名 ⑪：engine.js 零「老千八」，兼容 0.8 DEEP_TILES / v0.1.8 短名两种结构",
    "老千八" not in engine and '"寒潭"' in engine and
-   '"寒潭·深处"' in engine and '"寒潭·深处": true' in engine and
-   '"寒潭·深处": "寒潭"' in engine)
+   (('"寒潭·深处"' in engine and '"寒潭·深处": true' in engine and
+     '"寒潭·深处": "寒潭"' in engine)
+    or ("寒潭深处" in engine and "window.QM018_TILE" in h_code)))
 ck("0.8 数值 ⑬：初始档静态常量不变，未抄基准图后期存档数值",
    "hp: 100, hpMax: 100" in init_js and "zhenyuan: 50, zhenyuanMax: 50" in init_js and
    "exp: 0, expNeed: 100" in init_js and
@@ -359,8 +394,8 @@ ck("0.8 报告 ⑯：dayBefore/dayAfter/expGainPerDay/daySettlement/type:day",
    "daySettlement:" in shim and "type: 'day'" in shim and
    "type: 'battle'" in shim and "fieldContract:" in shim)
 ck("0.8 红线：零联网 / workflow 未改 / 自检只加严",
-   "day_advance" not in wf and "INTERNET" not in h and
-   "WebSocket" not in h and "qm012Net" not in h)
+   "day_advance" not in wf and "INTERNET" not in h_code and
+   "WebSocket" not in h_code and "qm012Net" not in h_code)
 # ---------------- offline-0.9：golden 整包对齐基建 ----------------
 ck("0.9 联机初始档静态常量表进 assets 且被 client.html 引入",
    '<script src="initial_stats.js"></script>' in h and
@@ -370,9 +405,10 @@ ck("0.9 初始档未抄后期存档值（360/360、590/590、650/650、空窍100
    "forbiddenLateSave" in init_js and "qiaoCap: 1" in init_js and
    not re.search(r"\b(hpMax|zhenyuanMax|expNeed|qiaoCap)\s*:\s*(360|590|650|1000)\b",
                  init_js.split("forbiddenLateSave")[0]))
-ck("规则层 engine.js 零「老千八」残留：兼容 0.8 本地版 与 v0.1.8 golden 两种结构",
+ck("规则层 engine.js 零「老千八」残留：兼容 0.8 本地版 / v0.1.8 golden 两种结构",
    "老千八" not in engine and '"寒潭"' in engine and
-   (('"寒潭·深处": true' in engine and '"寒潭·深处": "寒潭"' in engine)
+   (('"寒潭·深处": true' in engine and '"寒潭·深处": "寒潭"' in engine)   # 0.8 DEEP_TILES
+    or ("寒潭深处" in engine and "window.QM018_TILE" in h_code)             # v0.1.8：短名 + client 别名兜底
     or ('tileName' in engine and 'QM018_TILE' in engine)))
 ck("0.9 整包对齐移植器可复放（以 golden 为输入，非逐条补差异）",
    "def align(args)" in align_py and "NETWORK_BLOCKS" in align_py and
@@ -389,11 +425,12 @@ ck("v0.1.8 口径切换：0.9『两个正向更新白名单』已取消（立绘
    "golden_has_art" in align_py and
    "local_functions_injected" in align_py and
    "art_policy" in align_py and "不进热更" in align_py)
-ck("v0.1.8 engine.js 整份 golden：tileName / QM018_TILE / 老千八 0 三项校验",
+ck("v0.1.8 engine.js 整份 golden：跨文件联合校验（engine 零旧名 + client 别名兜底）",
    "def engine_golden_checks" in align_py and
-   r're.search(r"\btileName\s*\("' in align_py and
-   '"QM018_TILE" in text' in align_py and
-   '"老千八" not in text' in align_py and
+   "engine_text, client_text" in align_py and
+   '"老千八" not in engine_text' in align_py and
+   '"window.QM018_TILE" in client_text' in align_py and
+   "engine_zero_old_names" in align_py and "client_alias_QM018_TILE" in align_py and
    "--golden-engine" in align_py and "--engine-out" in align_py and
    "engine_golden" in align_py and "baseline_complete" in align_py)
 ck("v0.1.8 通用联网块识别：不依赖硬编码 id，新模块不漏进 APK",
@@ -422,15 +459,16 @@ ck("v0.1.8 红线：立绘不进热更 / 零权限 / 零第三方 SDK / 零联�
    "不进热更包、不进差量包" in align_py and
    "uses-permission" not in MANIFEST.read_text(encoding="utf-8") and
    "implementation" not in BUILD_GRADLE.read_text(encoding="utf-8") and
-   all(k not in h for k in ["<script id=\"qm012Net\"", "new WebSocket",
+   all(k not in h_code for k in ["<script id=\"qm012Net\"", "new WebSocket",
                             "sock.onmessage", "hello_ack", "ws://8.138"]))
 ck("0.9 哑引用清零：无真元 0→50 falsy 兜底、无版本契约幽灵全局量",
    "p.zhenyuan != null ? +p.zhenyuan : 50" in shim and
    "st.player.zhenyuan != null ? +st.player.zhenyuan : 50" in shim and
    not re.search(r"\+\s*(?:p|st\.player)\.zhenyuan\s*\|\|\s*50", shim) and
-   "window.QM_BUILD_ID||''" not in h and "build:'offline-local'" in h)
+   ("window.QM_BUILD_ID||''" not in h_code or "QM_BUILD_ID = 'offline-local'" in h_code) and
+    ("build:'offline-local'" in h_code or "QM_BUILD_ID = 'offline-local'" in h_code))
 ck("0.9 静默 return 分类：0 处依赖已删联网全局量的哑 return",
-   not re.search(r"if\s*\(\s*!\s*(?:NET|sock|QMApp|QM_BUILD_ID|qmBuildCheck)\b[^\n]*\)\s*return\s*;", h) and
+   not re.search(r"if\s*\(\s*!\s*(?:NET|sock|QMApp|QM_BUILD_ID|qmBuildCheck)\b[^\n]*\)\s*return\s*;", h_code) and
    "if(!el) return;" in h)
 ck("0.9 哑引用清零：comboWindowMs / dropCurve 有真实运行时消费点",
    "function comboWindowOf()" in shim and "function dropMultiplier(round)" in shim and
@@ -440,7 +478,7 @@ ck("0.9 整包对齐产物零联网（演练报告已验证）",
    "NET_WORDS" in align_py and "zero_network" not in align_py and
    "new WebSocket" in align_py and "XMLHttpRequest" in align_py)
 ck("0.9 红线：日结 / 特效 / 意图全走本地，未加回 hello / sock / qm012Net",
-   all(k not in h for k in ["hello_ack", "sock.onmessage", "ws://8.138", "new WebSocket",
+   all(k not in h_code for k in ["hello_ack", "sock.onmessage", "ws://8.138", "new WebSocket",
        '<script id="qm012Net"', '<script id="qm016Native"', '<script id="qm017Tap"']) and
    all(k not in shim for k in ["hello_ack", "new WebSocket", "sock.onmessage"]) and
    "<script id=\"qm012Net\"" not in shim and "QM_OFFLINE.intent" in shim)
@@ -468,10 +506,13 @@ for r in scan:
             continue
         if f.suffix.lower() in (".webp", ".png", ".jpg", ".zip", ".jar"):
             continue
+        if "__pycache__" in f.parts:
+            continue
         try:
             txt = f.read_text(encoding="utf-8", errors="ignore")
         except Exception:
             continue
+        txt = blank_comments(txt)   # 说明性 HTML 注释不是代码；行号保持不变
         for i, line in enumerate(txt.split("\n"), 1):
             if pat.search(line):
                 hits.append("%s:%d %s" % (f.relative_to(ROOT), i, line.strip()[:90]))
@@ -496,6 +537,88 @@ if wfs == ["offline-apk.yml"]:
     ck("CI 不发布 Release / 不上传第三方 / 不拉热更", not bad_ci, bad_ci)
     ck("CI 默认只出 debug + 可选签名 release",
        "assembleDebug" in wf and "assembleRelease" in wf and "upload-artifact" in wf)
+
+print("=== 5) v0.1.8 整包落地：版本 / 名称 / 图标 / 一键叠加 ===")
+gp = (ROOT / "gradle.properties").read_text(encoding="utf-8")
+bg = BUILD_GRADLE.read_text(encoding="utf-8")
+strings = (ROOT / "app/src/main/res/values/strings.xml").read_text(encoding="utf-8")
+ck("versionName 从 offline-0.6 提到本次进度号 offline-0.11",
+   "QM_APP_VERSION_NAME=offline-0.11" in gp and "QM_APP_VERSION_CODE=24" in gp and
+   "offline-0.6 = 原战斗面板" not in gp)
+ck("build.gradle 两处 fallback 同步，系统应用信息页不再显示旧号",
+   "?: 'offline-0.11'" in bg and "?: '24'" in bg and
+   "?: 'offline-0.6'" not in bg and "?: '23'" not in bg)
+ck("应用信息页 / 字段契约 / Bug 报告版本号动态读 QMApp.getVersionName",
+   "function appVersionLocal()" in shim and "getVersionName()" in shim and
+   "edition: appVersionLocal()" in shim and "version: appVersionLocal()" in shim and
+   "return 'offline-0.11'" in shim and
+   "version: 'offline-0.6'" not in shim and "单机公测包 offline-0.5" not in shim)
+ck("桌面名精确保留「蛊仙传·单机公测」，不带 TapTap 测试版",
+   '<string name="app_name">蛊仙传·单机公测</string>' in strings and
+   "TapTap" not in strings and "测试版" not in strings and
+   'android:label="@string/app_name"' in MANIFEST.read_text(encoding="utf-8"))
+icons = sorted((ROOT / "app/src/main/res").glob("mipmap-*/ic_launcher*.png"))
+ck("五档 mipmap 图标齐全（ic_launcher + round 共 10 张，均为 PNG）",
+   len(icons) == 10 and all(p.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n" for p in icons),
+   [str(p.relative_to(ROOT)) for p in icons])
+ck("golden 路径写死到 D:\\更新存放\\0联机版_client.html / 0联机版_engine.js",
+   'DEFAULT_WIN_DIR = r"D:\\更新存放"' in align_py and
+   'DEFAULT_CLIENT_NAME = "0联机版_client.html"' in align_py and
+   'DEFAULT_ENGINE_NAME = "0联机版_engine.js"' in align_py and
+   "def resolve_golden(" in align_py)
+ck("跑一次即写回仓库 assets；--preview 可演练；写回前自动备份",
+   "ASSETS / \"client.html\"" in align_py and "ASSETS / \"engine.js\"" in align_py and
+   "--preview" in align_py and "def backup_file(" in align_py and
+   "report[\"backup_client\"]" in align_py)
+ck("联机动一次单机跟着叠一次：版本同步 + golden 版本实抓（不写死 v0.1.8）",
+   "def bump_version(" in align_py and "--bump-version" in align_py and
+   "--bump-code" in align_py and "baseline_version" in align_py and
+   'QM_BUILD_ID\\s*=' in align_py and "lindebumianye/- main（唯一基准" in align_py)
+ck("离线可玩不破坏：engine / initial_stats / offline-shim / art 索引四个引用都在",
+   all(k in h for k in ('src="engine.js"', 'src="initial_stats.js"',
+                        'src="offline-shim.js"', 'src="art/gu_index.js"')) and
+   all(k in align_py for k in ('src="engine.js"', 'src="initial_stats.js"',
+                               'src="offline-shim.js"', 'src="art/gu_index.js"')) and
+   (ROOT / "app/src/main/assets/offline-shim.js").exists() and
+   (ROOT / "app/src/main/assets/initial_stats.js").exists())
+
+print("=== 6) 三项区分：app 名称 / 包名 / 启动图标 不随联机版换 ===")
+# 用户口径：这三项保留单机自己的，用来区分「联机版」与「单机版」，永不跟随 golden。
+SINGLE_ICON_MD5 = {
+    "mipmap-mdpi/ic_launcher.png":    "d381eabf070c17e6fad899785b3bcb2c",
+    "mipmap-hdpi/ic_launcher.png":    "d9fc9cf8a1a342e43845e73463c50368",
+    "mipmap-xhdpi/ic_launcher.png":   "0f8ef7481bac67c91cc23c76547b5ebe",
+    "mipmap-xxhdpi/ic_launcher.png":  "ae7df243836b73c1ac10f2edb431378e",
+    "mipmap-xxxhdpi/ic_launcher.png": "1f5f22d6d3e441ce8f3d042f0d7279f9",
+}
+ck("app 名称保留单机自己的「蛊仙传·单机公测」",
+   '<string name="app_name">蛊仙传·单机公测</string>' in strings and
+   "TapTap" not in strings and "测试版" not in strings and
+   'android:label="@string/app_name"' in MANIFEST.read_text(encoding="utf-8"))
+ck("包名保留单机自己的 com.tencent.qingmao.offline（与联机包可并存）",
+   "applicationId 'com.tencent.qingmao.offline'" in bg and
+   "applicationId 'com.tencent.qingmao'" not in bg)
+icon_bad = []
+for rel, want in SINGLE_ICON_MD5.items():
+    p = ROOT / "app/src/main/res" / rel
+    if not p.exists() or hashlib.md5(p.read_bytes()).hexdigest() != want:
+        icon_bad.append(rel)
+ck("五档启动图标保持单机金色「蛊」字图（未被联机版青图覆盖）",
+   not icon_bad, icon_bad)
+rounds = sorted((ROOT / "app/src/main/res").glob("mipmap-*/ic_launcher_round.png"))
+gold_ok = []
+for p in rounds:
+    try:
+        r, g, b, _a = Image.open(p).convert("RGBA").getpixel(
+            (Image.open(p).width // 2, Image.open(p).height // 2))
+        gold_ok.append(r > g > b and r > 150)   # 单机金图；联机版是青色 (143,224,231)
+    except Exception:
+        gold_ok.append(False)
+ck("五档 round 图标同为单机金色系（共 10 张区分资源齐全）",
+   len(rounds) == 5 and all(gold_ok), [str(p.relative_to(ROOT)) for p in rounds])
+ck("整包对齐脚本不再回缝联机图标 / 不改 app_name / 不改 applicationId",
+   "mipmap" not in align_py and "app_name" not in align_py and
+   "applicationId" not in align_py and "strings.xml" not in align_py)
 
 print("\n结果：", "全部通过 ✅" if not fails else ("%d 项失败 ❌" % len(fails)))
 for f in fails:

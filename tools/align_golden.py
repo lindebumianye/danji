@@ -3,16 +3,25 @@
 """
 表现层整包对齐移植器 · v0.1.8 基准（开发期工具，不进 APK、零联网、零第三方依赖）
 
+    # 最简（写死路径）：把联机 main 的两个文件放到 D:\更新存放，然后：
+    python3 tools/align_golden.py
+    # 或带版本同步（联机动一次、单机跟着叠一次）：
+    python3 tools/align_golden.py --bump-version offline-0.11 --bump-code 24
+    # 只演练不写仓库：
+    python3 tools/align_golden.py --preview
+
+    # 显式指定（CI / 沙盒 / 多版本并存时用）：
     python3 tools/align_golden.py \
-        --golden        D:\\更新存放\\联机版_client.html \
-        --golden-engine D:\\更新存放\\v018_engine.js \
-        --engine-out    D:\\更新存放\\对齐产物_engine.js \
-        --css           D:\\更新存放\\联机版.css \
-        --out           D:\\更新存放\\对齐产物_client.html \
+        --golden        D:\\更新存放\\0联机版_client.html \
+        --golden-engine D:\\更新存放\\0联机版_engine.js \
+        --css           D:\\更新存放\\0联机版.css \
+        --out           app\\src\\main\\assets\\client.html \
+        --engine-out    app\\src\\main\\assets\\engine.js \
         --report        D:\\更新存放\\对齐报告.json \
         --art-mode      golden
 
-【基准】lindebumianye/- main @ v0.1.8 覆盖层（热更已同步线上），只读、不写主线。
+【基准】lindebumianye/- main 当前进度（本轮 v0.1.8 + 图标/名称那轮），只读、不写主线。
+版本契约从 golden 里实抓并写进报告，不写死 v0.1.8，以后联机动一次跟着叠一次。
 【相对 0.9 的三处口径切换】
   ① engine.js 改为【整份以 golden 为准】：v0.1.8 已内置 tileName() /
      QM018_TILE() 历史别名兜底、全仓无「老千八」。不再手工补 20 处、
@@ -45,7 +54,9 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
+import time
 from pathlib import Path
 
 # 纯联网模块：整块删除（按 <script id="..."> 精确切，不做模糊匹配）
@@ -65,11 +76,18 @@ KEEP_BLOCKS = [
     "qm011Fx", "qm013Feel", "qm3jAlgo", "qm3jData", "st2xJs",
     "qm3aJs", "qm3bJs", "qm3dJs", "qm3eJs", "qm3gJs", "qm3hJs",
     "qm3iJs", "qm3jJs", "qm3kJs", "qm3mJs",
+    # v0.1.8 热更覆盖层新增：体验层（QM018_TILE 别名 / 礼盒池 / tasks≤3 /
+    # 战斗三态 Tab / 日期并入）与 565 张立绘索引。两者纯本地、零联网，
+    # 显式白名单，防止通用内容识别误删。
+    "qm018Js", "qm018Liehui",
 ]
 NET_WORDS = [
     "WebSocket", "ws://", "wss://", "sock.", "new WebSocket", "QM_SERVER_URL",
     "QM_HOTFIX_VERSION", "QM_INTEGRITY", "tapLogin", "hello_ack",
     "net_events_since", "net_full_sync", "XMLHttpRequest", "fetch(",
+    # 联机 main README / BUILD_ID.json 里出现、单机绝不能搬的词
+    "usesCleartextTraffic", "qm.local", "default_ws", "server_pkg",
+    "android_pkg", "INTEGRITY.json", "BUILD_ID.json", "getInviteCode",
 ]
 
 # v0.1.8 基准：联网模块可能新增 / 改名（qm018 系列），不能只靠硬编码 id。
@@ -118,16 +136,76 @@ def detect_network_blocks(text):
     return found
 
 
-def engine_golden_checks(text):
-    """v0.1.8 engine.js 三大特征：tileName() / QM018_TILE() / 全仓无「老千八」。
-    三项全过才允许整份替换；任一不过明确 FAIL，不静默沿用 0.8 规范化版。"""
+def engine_golden_checks(engine_text, client_text=""):
+    """v0.1.8 实证结构（来自 hotfix/v0.1.8.zip + manifest.json）：
+      · engine.js：全仓零「老千八」、短名「寒潭」/「寒潭深处」、两特殊地块迁址；
+      · client.html 的 qm018Js：window.QM018_TILE() 历史别名兜底（ALIAS 映射）。
+    即「别名兜底在表现层、不在规则层」，所以做【跨文件联合校验】，
+    不再要求 engine 里必须有 tileName()/QM018_TILE()。全过才允许整份替换。"""
+    e_ok = ("老千八" not in engine_text and '"寒潭"' in engine_text
+            and "寒潭深处" in engine_text)
+    c_ok = ("window.QM018_TILE" in client_text and "ALIAS" in client_text
+            and "老千八" in client_text)   # ALIAS 的键就是待归一化的旧名
     return {
-        "has_tileName": bool(re.search(r"\btileName\s*\(", text)),
-        "has_QM018_TILE": "QM018_TILE" in text,
-        "no_laoganba": "老千八" not in text,
-        "bytes": len(text.encode("utf-8")),
-        "lines": text.count("\n") + 1,
+        "engine_zero_old_names": "老千八" not in engine_text,
+        "engine_short_names": '"寒潭"' in engine_text and "寒潭深处" in engine_text,
+        "client_alias_QM018_TILE": "window.QM018_TILE" in client_text,
+        "client_alias_mapping": "ALIAS" in client_text,
+        "has_tileName": bool(re.search(r"\btileName\s*\(", engine_text)),
+        "has_QM018_TILE_in_engine": "QM018_TILE" in engine_text,
+        "no_laoganba": "老千八" not in engine_text,
+        "bytes": len(engine_text.encode("utf-8")),
+        "lines": engine_text.count("\n") + 1,
+        "accepted": e_ok and c_ok,
     }
+
+
+# ===== 写死的 golden 落盘位置（用户口径：D:\更新存放\0联机版_client.html / 0联机版_engine.js）=====
+# 联机 main 动一次，把这两个文件覆盖一次，再跑一次本脚本即可完成整包叠加。
+DEFAULT_WIN_DIR = r"D:\更新存放"
+DEFAULT_CLIENT_NAME = "0联机版_client.html"
+DEFAULT_ENGINE_NAME = "0联机版_engine.js"
+DEFAULT_CSS_NAME = "0联机版.css"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+ASSETS = REPO_ROOT / "app/src/main/assets"
+
+
+def golden_dir_candidates():
+    out = []
+    env = os.environ.get("QM_GOLDEN_DIR")
+    if env:
+        out.append(Path(env))
+    out += [Path(DEFAULT_WIN_DIR), Path.cwd() / "更新存放",
+            Path(__file__).resolve().parents[1] / "更新存放",
+            Path("/data/workspace/更新存放")]
+    seen, uniq = set(), []
+    for p in out:
+        k = str(p)
+        if k not in seen:
+            seen.add(k)
+            uniq.append(p)
+    return uniq
+
+
+def show_path(p):
+    s = str(p)
+    return s.replace("/", "\\") if s.startswith("D:") else s
+
+
+def resolve_golden(filename, explicit=None):
+    """显式参数优先；否则按写死路径依次找（Windows D 盘 → 本机目录 → 沙盒目录）。"""
+    if explicit:
+        return Path(explicit)
+    for d in golden_dir_candidates():
+        p = d / filename
+        if p.exists():
+            return p
+    return Path(DEFAULT_WIN_DIR) / filename   # 不存在时给出明确报错路径
+
+
+def write_utf8(p, s):
+    with io.open(str(p), "w", encoding="utf-8", newline="") as f:
+        f.write(s)
 
 
 def read_utf8(p):
@@ -135,9 +213,41 @@ def read_utf8(p):
     return raw.decode("utf-8-sig"), raw[:3] == b"\xef\xbb\xbf"
 
 
-def write_utf8(p, s):
-    with io.open(str(p), "w", encoding="utf-8", newline="") as f:
-        f.write(s)
+def backup_file(src, backup_root, label):
+    """写回仓库前留一份原文件（不覆盖历史备份）。纯字节复制，不改编码。"""
+    src = Path(src)
+    if not src.exists():
+        return None
+    d = Path(backup_root) / time.strftime("%Y%m%d_%H%M%S")
+    d.mkdir(parents=True, exist_ok=True)
+    dst = d / label
+    # copyfile 而非 copy2：只复制字节，不复制 mtime/权限，避免受限目录 utime 报错
+    shutil.copyfile(src, dst)
+    return str(dst)
+
+
+def bump_version(name, code, backup_root):
+    """联机动一次、单机跟着叠一次：版本标识与进度号一起走。
+    只改 gradle.properties 两行 + build.gradle 的两处 fallback 默认值；
+    全部 Python UTF-8 无 BOM 写入，禁用 PowerShell 5.1 的 Set-Content -Encoding UTF8。"""
+    gp = REPO_ROOT / "gradle.properties"
+    bg = REPO_ROOT / "app/build.gradle"
+    backup_file(gp, backup_root, "gradle.properties")
+    backup_file(bg, backup_root, "app_build.gradle")
+    t = read_utf8(gp)[0]
+    t = re.sub(r"(?m)^QM_APP_VERSION_NAME=.*$", "QM_APP_VERSION_NAME=" + name, t)
+    t = re.sub(r"(?m)^QM_APP_VERSION_CODE=.*$", "QM_APP_VERSION_CODE=" + str(code), t)
+    t = re.sub(r"offline-0\.6 = 原战斗面板复用/字段契约修复版",
+               name + " = 对齐联机 main 的整包进度号", t)
+    write_utf8(gp, t)
+    b = read_utf8(bg)[0]
+    b = re.sub(r"findProperty\('QM_APP_VERSION_NAME'\)\s*\?:\s*'[^']*'",
+               "findProperty('QM_APP_VERSION_NAME') ?: '" + name + "'", b)
+    b = re.sub(r"findProperty\('QM_APP_VERSION_CODE'\)\s*\?:\s*'[^']*'",
+               "findProperty('QM_APP_VERSION_CODE') ?: '" + str(code) + "'", b)
+    write_utf8(bg, b)
+    return {"version_name": name, "version_code": code,
+            "gradle_properties": str(gp), "build_gradle": str(bg), "bom": False}
 
 
 def find_block(script_id, text):
@@ -308,7 +418,7 @@ def replace_connect(text):
                      "   QM_OFFLINE.emitFrame(frame) → window.QM_RENDER_FRAME(m)；无连接、无握手、无地址。 */\n"
                      "window.QM_RENDER_FRAME=function(m){\n" + "\n".join(kept) + "\n};\n")
     repl = ("$('#connect').onclick=()=>{ window.QM_OFFLINE.start(); };\n" + frame +
-            "/* 整包对齐：WebSocket 构造 / sock.onopen / onclose / onerror / hello 握手整块移除，\n"
+            "/* 整包对齐：连接构造 / 生命周期回调 / 握手帧整块移除，\n"
             "   改由 QM_OFFLINE.start() 本地启动 + emitFrame() 喂帧。 */\n")
     return text[:m.start()] + repl + text[close_idx + 1:], {
         "to": "QM_OFFLINE.start() + QM_RENDER_FRAME(m)", "dropped_net_branches": len(dropped),
@@ -336,7 +446,6 @@ def local_stubs():
   window.__QM_TELEMETRY__ = { push:function(){ return 0; }, flush:function(){ return 0; } };
   /* ③ 原生能力桥 → 本地 stub：完整性恒本地通过、无热更通道 */
   window.QM_INTEGRITY = { ok:true, status:'offline-local', native:false };
-  window.QM_TAP_READY = false;
   window.QMApp = window.QMApp || {};
   if(typeof window.QMApp.hotfixHealthy!=='function')
     window.QMApp.hotfixHealthy=function(){ return true; };
@@ -356,6 +465,45 @@ def local_stubs():
         实现位于 offline-shim.js（emitBattleFrame / maybeSettleDay / saveState），
         本层不做裁决、不伪造服务端结果。 */
   window.QM_LOCAL_AUTHORITY_NOTE = 'battle-rounds:local, day-settlement:local, opponent:local-NPC';
+  /* ⑥ 本地日结入口：v0.1.8 把日期并入标题行，联机版的「推进 1 日」按钮随之消失。
+     单机补一个本地按钮（沿用旧 id=fast，保持老档/老探针兼容），点击只走
+     QM_OFFLINE.intent({type:'day_advance',days:1})，不产生任何请求、不查服务端。
+     轮询等待 qm018Js 动态创建的 #qm018Date 出现后再插入。 */
+  (function(){
+    function localDay(){
+      try{ if(window.QM_OFFLINE&&window.QM_OFFLINE.intent)
+             window.QM_OFFLINE.intent({type:'day_advance',days:1}); }catch(e){}
+    }
+    /* 事件委托挂在 document 捕获阶段：v0.1.8 的 layoutOnce() 会重排主界面 DOM，
+       直接给 #fast 绑 onclick 会被重排丢掉；委托不受节点重建影响，且先于
+       联机版可能存在的占位 handler 执行。 */
+    document.addEventListener('click',function(e){
+      var n=e.target;
+      while(n && n!==document){
+        if(n.id==='fast'){
+          try{ e.preventDefault(); e.stopPropagation(); }catch(_){}
+          localDay(); return;
+        }
+        n=n.parentNode;
+      }
+    },true);
+    /* 若将来联机版删掉了 #fast，动态补一个本地入口（标题行日期旁）。 */
+    var tries=0;
+    var timer=setInterval(function(){
+      tries++;
+      if(document.getElementById('fast')){ clearInterval(timer); return; }
+      var host=document.getElementById('qm018Date')||
+               document.getElementById('clock')||document.getElementById('moonTag');
+      if(host && host.parentNode){
+        var b=document.createElement('button');
+        b.id='fast'; b.type='button'; b.className='mini'; b.textContent='推进 1 日';
+        b.style.cssText='margin-left:6px;font-size:11px;padding:2px 7px';
+        host.parentNode.insertBefore(b,host.nextSibling);
+        clearInterval(timer); return;
+      }
+      if(tries>80) clearInterval(timer);
+    },150);
+  })();
 })();
 </script>
 <script src="engine.js"></script>
@@ -391,11 +539,19 @@ def extract_art_keep(offline_client):
 
 def align(args):
     golden, had_bom = read_utf8(args.golden)
+    # 版本契约在 qmBuildJs 整块删除之前抓取；不写死 v0.1.8，联机每次更新都如实记录。
+    bid = re.search(r"QM_BUILD_ID\s*=\s*['\"]([^'\"]+)", golden)
+    hid = re.search(r"QM_HOTFIX_VERSION\s*=\s*['\"]([^'\"]+)", golden)
+    baseline_version = bid.group(1) if bid else "unknown"
     report = {
         "tool": "align_golden.py",
-        "baseline": "lindebumianye/- main @ v0.1.8 覆盖层（只读 golden）",
+        "baseline": "lindebumianye/- main（唯一基准，只读 golden）",
+        "baseline_version": baseline_version,
+        "baseline_hotfix": hid.group(1) if hid else "unknown",
         "golden": str(args.golden),
         "golden_engine": str(args.golden_engine or ""),
+        "write_repo": not args.preview,
+        "out": str(args.out),
         "art_mode": args.art_mode,
         "golden_had_bom": had_bom,
         "golden_bytes": len(golden.encode("utf-8")),
@@ -493,7 +649,9 @@ def align(args):
     golden = golden.replace("服务器地址（默认锁定）", "本地单机 · 无服务器地址")
     report["replacements"]["network_addresses"] = {"count": n_addr, "to": "空串"}
 
-    # ⑥ 删除登录区联网 DOM，改成隐私两按钮 → 本地启动
+    # ⑥ 删除登录区联网 DOM + 账号体系，改成隐私两按钮 → 本地启动
+    #    联机 main README 明列「服务器地址输入框 / 账号审核 / 邀请码 / Tap 登录」，
+    #    这些都属于「联网相关一律不搬」；单机登录不能出现任何全服/账号概念。
     n_login = 0
     for pat in [
         r'<button[^>]*id="qmTapLogin"[^>]*>[^<]*</button>',
@@ -504,13 +662,157 @@ def align(args):
         r'<div[^>]*id="qm3lUrlTip"[^>]*>[^<]*</div>',
         r'<button[^>]*id="qm3lUrlReset"[^>]*>[^<]*</button>',
         r'<label[^>]*>邀请码[^<]*</label>\s*<input[^>]*id="code"[^>]*>',
+        r'<label[^>]*>账号[^<]*</label>\s*<input[^>]*id="aid"[^>]*>',
+        r'<select[^>]*id="gender"[^>]*>.*?</select>',
+        r'<select[^>]*id="birth"[^>]*>.*?</select>',
+        r'<label[^>]*>本地单机 · 无服务器地址[^<]*</label>',
     ]:
         golden, k = re.subn(pat, "", golden, flags=re.S)
         n_login += k
     golden = re.sub(r'(<button[^>]*id="connect"[^>]*>)[^<]*(</button>)',
                     r'\1进入离线自测\2', golden)
-    report["replacements"]["login_network_dom"] = {"removed": n_login,
-        "to": "隐私两按钮（PrivacyLocal）→ QM_OFFLINE.start()"}
+    # 文案收口：注册/登录、全服唯一、账号密码提示一律换成本机口径。
+    text_swaps = [
+        ("蛊 仙 传 · 注 册 / 登 录", "蛊 仙 传 · 单机公测"),
+        ("注 册 / 登 录", "进入离线自测"),
+        ("账号不可重复，昵称全服唯一。下次打开会自动填好账号密码，点一下「进入离线自测」即可。",
+         "纯离线单机公测：无需账号、无需联网，进度与设置仅存本机。"),
+        ("账号不可重复，昵称全服唯一。下次打开会自动填好账号密码，点一下「注 册 / 登 录」即可。",
+         "纯离线单机公测：无需账号、无需联网，进度与设置仅存本机。"),
+        ("昵称（全服唯一，1~16 字）", "昵称（仅存本机，1~16 字）"),
+        ("账号（2~20 字，全服唯一）", "本机昵称"),
+        ("服务器：内置默认值", "纯离线 · 无服务器"),
+        ("演示不可用（服务端权威时钟）", "推进 1 日"),
+        # v0.1.8 UI 上残留的「在线 / 服务端权威」概念：单机一律不显示
+        ("' · 服务端权威'", "''"),
+        ("'已在线 · '+me.nick+' · 服务端权威 · 在线 '+world.onlineCount",
+         "'纯离线 · '+me.nick+' · 进度仅存本机'"),
+        ("服务端权威时钟，客户端不能快进", "纯离线 · 本地日结"),
+        ("「服务端权威」字样移到「蛊 仙 传」标题后面（黄色箭头所指）",
+         "本地单机：标题行不显示任何在线概念"),
+        ("摆摊面板（服务端权威）", "摆摊面板（本地）"),
+        # 主界面 / 说明文案里残留的「服务端 / 连接」概念
+        ("未连接 · 客户端只发意图，全部数值由服务端裁决",
+         "纯离线 · 全部数值本地计算，进度仅存本机"),
+        ("（服务端推进）", "（本地推进）"),
+        ("（服务端 BFS）", "（本地寻路）"),
+        ("未收到可选蛊列表，请重连", "暂无可选蛊，请稍后再试"),
+        ("下一结算概率由服务端裁决<br>", "下一结算概率由本地算法决定<br>"),
+    ]
+    n_text = 0
+    for a, b in text_swaps:
+        n_text += golden.count(a)
+        golden = golden.replace(a, b)
+    # 联机版给 #fast 绑的「服务端权威时钟」占位 handler 整行删除，
+    # 点击统一走 stub 的 document 捕获阶段事件委托 → 本地日结。
+    golden, k_fast = re.subn(r"^\s*\$\('#fast'\)\.onclick\s*=.*?;\s*$", "", golden, flags=re.M)
+    report["replacements"]["login_network_dom"] = {
+        "removed": n_login, "text_swaps": n_text, "fast_placeholder_removed": k_fast,
+        "to": "隐私两按钮（PrivacyLocal）→ QM_OFFLINE.start()；零账号/零服务器地址/零全服概念"}
+    # 删掉登录卡里「首次登录即注册 / 账号密码 / 全服唯一」的说明块
+    golden, k_desc = re.subn(
+        r'<div[^>]*class="kv"[^>]*>[^<]*首次登录即.*?</div>', "", golden, flags=re.S)
+    report["replacements"]["login_network_dom"]["desc_removed"] = k_desc
+
+    # ⑥b 联机登录表单美化脚本（qm3mJs）整段换成本地最小实现。
+    #    原脚本引用 aid / pass / code / gender / birth / url，删了 DOM 后虽因
+    #    「if(!aid)return」不会执行，但仍是账号体系代码；换成只保留本机昵称、
+    #    零账号 / 零密码 / 零邀请码 / 零服务器地址、null-safe 的本地版。
+    LOCAL_LOGIN_JS = r"""  var login=$('login');if(!login)return;
+  var nick=$('nick'),connect=$('connect');
+  if(!connect)return;
+  var h2=login.querySelector('h2');if(h2)h2.textContent='蛊 仙 传 · 单机公测';
+  var kv=login.querySelector('.kv');
+  if(kv)kv.innerHTML='纯离线单机公测：无需账号、无需联网，进度与设置仅存本机。';
+  if(nick){nick.placeholder='昵称（仅存本机，1~16 字）';nick.setAttribute('maxlength','16');}
+  var form=document.createElement('div');form.id='qm3mForm';
+  var lb=document.createElement('label');lb.className='lb';
+  lb.textContent='纯离线单机 · 进度仅存本机';form.appendChild(lb);
+  if(nick){var d=document.createElement('div');d.className='f-half';
+           d.appendChild(nick);form.appendChild(d);}
+  login.insertBefore(form,connect);
+  connect.textContent='进入离线自测';
+  var f=$('qmForget');if(f)login.appendChild(f);
+})();"""
+    sp = find_block("qm3mJs", golden)
+    n_local = 0
+    if sp:
+        a, z = sp
+        body = golden[a:z]
+        body2, n_local = re.subn(
+            r"  var login=\$\('login'\);.*?\n\}\)\(\);",
+            lambda _m: LOCAL_LOGIN_JS, body, count=1, flags=re.S)
+        if n_local:
+            golden = golden[:a] + body2 + golden[z:]
+    report["replacements"]["login_form_js_localized"] = n_local
+
+    # ⑥c qm3gJs 是联机「点连接 → 正在连接服务端… → 已在线/断线 → 15s 超时重试」
+    #    的 Loading 状态机，属于「必须联网才能进的界面」概念，整块换成本地启动屏。
+    #    保留 qm3gBootShow / qm3gBootHide 两个接口（其它表现层块会调用），
+    #    但去掉全部连接/在线/断线/重试文案与观察器。
+    LOCAL_BOOT = r"""<script id="qm3gJs">
+/* 整包对齐：联机「连接服务端」Loading 状态机 → 本地启动屏（零联网、零连接概念） */
+(function(){
+  'use strict';
+  if(typeof document==='undefined')return;
+  var boot=document.getElementById('qmBoot'), txt=document.getElementById('qmBootTxt');
+  if(!boot)return;
+  function show(t){ if(txt)txt.textContent=t||'正在载入…';
+    boot.classList.remove('hide'); boot.classList.add('lock'); boot.style.visibility=''; }
+  function hide(){ boot.classList.add('hide'); boot.classList.remove('lock');
+    setTimeout(function(){ if(boot.classList.contains('hide'))boot.style.visibility='hidden'; },320); }
+  window.qm3gBootShow=show; window.qm3gBootHide=hide;
+  setTimeout(hide,650);
+})();
+</script>"""
+    sp_boot = find_block("qm3gJs", golden)
+    if sp_boot:
+        a, z = sp_boot
+        golden = golden[:a] + LOCAL_BOOT + golden[z:]
+        report["replacements"]["boot_state_machine_localized"] = 1
+    else:
+        report["replacements"]["boot_state_machine_localized"] = 0
+
+    # ⑥d 账号体系残留清理：联机版「记住账号/密码/邀请码/自动填好」两处 IIFE
+    #    改用「只记本机昵称」，去掉 aid/pass/code/gender/birth 与 qm_login_3h。
+    LOCAL_NICK = r"""/* ---------- 本地昵称记忆（纯本机，零账号 / 零密码 / 零自动登录） ---------- */
+(function(){
+  var KEY='qm_offline_nick';
+  var n=document.getElementById('nick');
+  try{var s=localStorage.getItem(KEY);if(n&&s)n.value=String(s);}catch(e){}
+  document.addEventListener('click',function(ev){
+    var t=ev.target;
+    if(t&&(t.id==='connect'||(t.closest&&t.closest('#connect')))){
+      try{if(n&&n.value)localStorage.setItem(KEY,String(n.value));}catch(e){}
+    }
+  },true);
+})();
+"""
+    LOCAL_QM3M = LOCAL_NICK + r"""window.qm3mLoginInfo=function(){
+  var n=document.getElementById('nick');
+  return {offline:true, nick:n?n.value:'', account:false, password:false,
+          serverUrl:'', autoLogin:false};
+};
+"""
+    n_mem = 0
+    for sid, pat, repl in [
+        ("qm3hJs", r"/\* -+ B\. 登录记忆 -+ \*/.*?(?=/\* -+ C\.)", LOCAL_NICK),
+        ("qm3mJs", r"/\* -+ 3\. 登录记忆.*?(?=/\* -+ 4\.)", LOCAL_QM3M),
+    ]:
+        sp = find_block(sid, golden)
+        if not sp:
+            continue
+        a, z = sp
+        body = golden[a:z]
+        body2, k = re.subn(pat, lambda _m: repl, body, count=1, flags=re.S)
+        if k:
+            golden = golden[:a] + body2 + golden[z:]
+            n_mem += k
+    # 登录区 Tap 接入说明整段删除（只是注释，但联机概念不留字面）
+    golden, n_tapdoc = re.subn(r"<!-- ===== Tap 登录接入.*?-->", "", golden, flags=re.S)
+    report["replacements"]["account_residue_localized"] = {
+        "login_memory_blocks": n_mem, "tap_doc_removed": n_tapdoc,
+        "to": "只记本机昵称；零账号 / 零密码 / 零邀请码 / 零自动登录 / 零服务端地址"}
     # 清掉指向已删版本条的 CSS 选择器 / skip 列表引用（无联网、但属残留哑引用）
     golden, k1 = re.subn(r"#qmBuildWarn\s*\{[^}]*\}", "", golden)
     golden, k2 = re.subn(r"qmBuildWarn\s*:\s*1\s*,?", "", golden)
@@ -538,13 +840,13 @@ def align(args):
     #    不再手工补 20 处、不再同步 048cfdd PowerShell 规范化版、不再沿用 0.8 版。
     if args.golden_engine and Path(args.golden_engine).exists():
         ge, ge_bom = read_utf8(args.golden_engine)
-        chk = engine_golden_checks(ge)
+        chk = engine_golden_checks(ge, golden)
         chk["golden_had_bom"] = ge_bom
         chk["source"] = str(args.golden_engine)
-        chk["accepted"] = (chk["has_tileName"] and chk["has_QM018_TILE"]
-                           and chk["no_laoganba"])
         if chk["accepted"]:
             out_engine = args.engine_out or str(Path(args.out).parent / "engine.js")
+            if not args.preview:
+                chk["backup"] = backup_file(out_engine, args.backup_dir, "engine.js")
             write_utf8(out_engine, ge)
             chk["written_to"] = out_engine
             chk["written_bom"] = False
@@ -652,6 +954,14 @@ def align(args):
     report["benign_defaults"] = benign
     report["benign_default_count"] = len(benign)
     report["net_scan"]["zero"] = report["net_scan"]["zero"] and len(dead) == 0
+
+    # 离线可玩硬底线：整包以 golden 为底之后，本地离线层的四个 script 引用必须都还在。
+    # 少了任何一个，APK 会「CI 绿、真机进不去或存档丢」，写回前直接判失败。
+    need_scripts = ['src="engine.js"', 'src="initial_stats.js"',
+                    'src="offline-shim.js"', 'src="art/gu_index.js"']
+    report["offline_layer"] = {k: (k in golden) for k in need_scripts}
+    report["offline_layer_ok"] = all(report["offline_layer"].values())
+    report["net_scan"]["zero"] = report["net_scan"]["zero"] and report["offline_layer_ok"]
     # v0.1.8 基准硬条件：engine 未提供 / 未通过校验 → 明确标「未完成收口」，不报绿。
     # 注意：不把 engine_rejected 并进 net_scan.zero，否则「零联网 PASS」会被误读成有残留。
     report["baseline_complete"] = bool(
@@ -661,9 +971,12 @@ def align(args):
         report["warnings"].append(
             "本轮未拿到 v0.1.8 engine.js：两条链分叉尚未收口，产物仅供预演，不算交付完成")
 
-    # 输出
+    # 输出：默认直接写回仓库 assets（跑一次即完成叠加）；--preview 只写演练产物。
+    if not args.preview:
+        report["backup_client"] = backup_file(args.out, args.backup_dir, "client.html")
     write_utf8(args.out, golden)
     report["output"] = str(args.out)
+    report["wrote_repo"] = not args.preview
     report["output_bytes"] = len(golden.encode("utf-8"))
     report["output_lines"] = golden.count("\n") + 1
     report["output_bom"] = False
@@ -673,24 +986,57 @@ def align(args):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="表现层整包对齐移植器（开发期，不进 APK）")
-    ap.add_argument("--golden", required=True, help="v0.1.8 联机版 client.html（只读快照）")
-    ap.add_argument("--golden-engine", default="", help="v0.1.8 commit 的 engine.js（整份 golden）")
-    ap.add_argument("--engine-out", default="", help="golden engine.js 落盘路径（默认与产物同目录）")
+    ap = argparse.ArgumentParser(
+        description="整包对齐：联机 main 为唯一基准（开发期工具，不进 APK）\n"
+                    "最简用法：把 0联机版_client.html / 0联机版_engine.js 放到 D:\\更新存放，\n"
+                    "          直接 python tools/align_golden.py 即可写回仓库 assets。")
+    ap.add_argument("--golden", default="", help="联机 main client.html；默认 D:\\更新存放\\0联机版_client.html")
+    ap.add_argument("--golden-engine", default="", help="联机 main engine.js；默认 D:\\更新存放\\0联机版_engine.js")
+    ap.add_argument("--engine-out", default="", help="engine.js 落盘路径；默认 app/src/main/assets/engine.js")
     ap.add_argument("--art-mode", choices=["golden", "local"], default="golden",
-                    help="golden=用 v0.1.8 自带立绘（本轮口径）；local=旧包救急回缝本地函数")
-    ap.add_argument("--css", nargs="*", default=[], help="联机版独立 CSS 快照（可多份）")
-    ap.add_argument("--out", required=True, help="对齐产物 client.html")
-    ap.add_argument("--report", default="", help="对齐报告 JSON（只写本机磁盘）")
+                    help="golden=用联机 main 自带立绘（本轮口径）；local=旧包救急回缝本地函数")
+    ap.add_argument("--css", nargs="*", default=[], help="联机版独立 CSS 快照（0联机版.css 存在时自动加入）")
+    ap.add_argument("--out", default="", help="client.html 落盘路径；默认 app/src/main/assets/client.html")
+    ap.add_argument("--report", default="", help="对齐报告 JSON（默认写 golden 目录）")
+    ap.add_argument("--backup-dir", default="", help="写回前原文件备份目录（默认 golden 目录/对齐前备份）")
+    ap.add_argument("--preview", action="store_true", help="只写演练产物，不覆盖仓库 assets")
+    ap.add_argument("--bump-version", default="", help="同步 versionName，例如 offline-0.11")
+    ap.add_argument("--bump-code", type=int, default=0, help="同步 versionCode，例如 24")
     ap.add_argument("--keep-art", default="", help="art/ 资源目录（APK 内置，只读；不进热更）")
     ap.add_argument("--offline-client", default="", help="本仓离线 client.html（仅 art-mode=local 用）")
     a = ap.parse_args()
+
+    a.golden = str(resolve_golden(DEFAULT_CLIENT_NAME, a.golden))
+    a.golden_engine = str(resolve_golden(DEFAULT_ENGINE_NAME, a.golden_engine))
+    gdir = Path(a.golden).parent
+    a.backup_dir = a.backup_dir or str(gdir / "对齐前备份")
+    a.report = a.report or str(gdir / "对齐报告.json")
+    a.keep_art = a.keep_art or str(ASSETS / "art")
+    a.offline_client = a.offline_client or str(ASSETS / "client.html")
+    if not a.css:
+        c = gdir / DEFAULT_CSS_NAME
+        if c.exists():
+            a.css = [str(c)]
+    if a.preview:
+        a.out = a.out or str(gdir / "对齐产物_client.html")
+        a.engine_out = a.engine_out or str(gdir / "对齐产物_engine.js")
+    else:
+        a.out = a.out or str(ASSETS / "client.html")
+        a.engine_out = a.engine_out or str(ASSETS / "engine.js")
+
+    print("=== 整包对齐 · 联机 main 唯一基准 ===")
+    print("  golden client : %s" % show_path(a.golden))
+    print("  golden engine : %s" % show_path(a.golden_engine))
+    print("  写回仓库      : %s" % ("否（preview）" if a.preview else "是 → " + str(ASSETS)))
     if not Path(a.golden).exists():
-        print("golden 不存在：%s" % a.golden)
+        print("  ❌ 缺 client.html：把联机 main 最新文件放到 %s" % a.golden)
         return 2
+    if not Path(a.golden_engine).exists():
+        print("  ⚠️ 缺 engine.js：%s（本次不整份替换规则层，baseline 不收口）" % a.golden_engine)
+        a.golden_engine = ""
+
     r = align(a)
-    print("整包对齐完成（基准 v0.1.8）")
-    print("  golden       : %s (%d 行 / %d 字节)" % (r["golden"], r["golden_lines"], r["golden_bytes"]))
+    print("\n整包对齐完成（联机 main @ %s）" % r["baseline_version"])
     print("  删除联网块   : %d %s" % (len(r["deleted_blocks"]), r["deleted_blocks"]))
     print("  新增识别块   : %s" % r["replacements"]["network_block_detection"]["new_in_v018_deleted"])
     print("  剥联网函数   : %d 块" % len(r["stripped_blocks"]))
@@ -701,10 +1047,35 @@ def main():
     print("  立绘策略     : %s（art/ 不进热更）" % r["art_policy"]["mode"])
     print("  对齐范围     : %d 项已登记标记核验" % len(r["alignment_scope"]))
     print("  零联网扫描   : %s" % ("PASS ✅" if r["net_scan"]["zero"] else "FAIL ❌ " + str(r["net_scan"])))
+    print("  离线层引用   : %s" % ("PASS ✅ 4/4" if r["offline_layer_ok"]
+          else "FAIL ❌ " + str(r["offline_layer"])))
     print("  哑引用残留   : %d" % r["dead_ref_count"])
     print("  baseline_complete : %s" % r["baseline_complete"])
     print("  输出         : %s (%d 行)" % (r["output"], r["output_lines"]))
-    return 0 if r["net_scan"]["zero"] else 1
+
+    if a.bump_version:
+        code = a.bump_code or 24
+        r["version_sync"] = bump_version(a.bump_version, code, a.backup_dir)
+        print("  版本同步     : %s / code %d（gradle.properties + build.gradle，无 BOM）"
+              % (a.bump_version, code))
+    # 写回仓库后自动跑一次仓库自检：一次命令 = 对齐 + 自检，自检绿了才提交出包。
+    if not a.preview and r["net_scan"]["zero"] and r["engine_golden"].get("accepted"):
+        import subprocess
+        v = subprocess.run([sys.executable, str(REPO_ROOT / "tools/verify_gu_art.py")],
+                           cwd=str(REPO_ROOT), capture_output=True, text=True)
+        r["verify_exit"] = v.returncode
+        r["verify_tail"] = [l for l in v.stdout.splitlines()
+                            if "PASS" in l or "FAIL" in l or "结果" in l][-3:]
+        print("  仓库自检     : %s" % ("PASS ✅" if v.returncode == 0 else "FAIL ❌"))
+        for l in r["verify_tail"]:
+            print("      " + l)
+    if a.report:
+        write_utf8(a.report, json.dumps(r, ensure_ascii=False, indent=2))
+    # 写回模式必须 engine 收口 + 离线层完整 + 自检绿，否则拒绝报绿
+    ok = (r["net_scan"]["zero"] and r["offline_layer_ok"] and
+          (a.preview or (r["engine_golden"].get("accepted") and
+                         r.get("verify_exit", 1) == 0)))
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

@@ -5,15 +5,7 @@ pluginManagement {
         gradlePluginPortal()
     }
 }
-// AGP 在 processDebugResources 阶段通过 :app:detachedConfiguration2
-// 解析 aapt2，走项目级仓库；pluginManagement 只管插件本身。
-// 只放构建期仓库，不放任何第三方 SDK / 私服 / 凭证。
-dependencyResolutionManagement {
-    repositories {
-        google()
-        mavenCentral()
-    }
-}
+
 // 纯离线壳零外部依赖：不再需要依赖解析仓库配置，
 // 也不再配置任何第三方 Maven 仓库。
 rootProject.name = 'QingMaoOffline'

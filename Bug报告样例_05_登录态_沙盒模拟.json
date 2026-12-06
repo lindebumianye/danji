@@ -1,0 +1,740 @@
+{
+  "meta": {
+    "edition": "offline-beta",
+    "version": "offline-0.6",
+    "exported_at": 1796435396762,
+    "device": {
+      "brand": "vivo",
+      "model": "V2425A",
+      "android": "17",
+      "sdk": 37,
+      "abi": "arm64-v8a",
+      "app": "offline-0.5"
+    },
+    "bug_count": 0,
+    "log_count": 0,
+    "renderFrameCount": 0,
+    "lastFrameTs": 0,
+    "lastFrameType": "",
+    "readyState": "complete",
+    "viewState": "qm-phase-login",
+    "phase": "login",
+    "localContent": {
+      "boardTotal": 8,
+      "completed": 0,
+      "taskId": null,
+      "taskDone": false,
+      "kaiDone": false,
+      "battle": false,
+      "battlePhase": "idle",
+      "battleRounds": 0,
+      "frameSummaryCount": 0,
+      "moveTrace": 0,
+      "intentTrace": 0
+    },
+    "fieldContract": {
+      "edition": "offline-0.6",
+      "me": [
+        "hp",
+        "hpMax",
+        "zhenyuan",
+        "zhenyuanMax",
+        "power",
+        "speed",
+        "zhuan",
+        "equipped",
+        "skills",
+        "skillCd",
+        "waitingAction",
+        "progress.me"
+      ],
+      "opponent": [
+        "name",
+        "hp",
+        "max",
+        "atk",
+        "speed",
+        "power",
+        "shield",
+        "statuses",
+        "traits",
+        "skills",
+        "progress.e1"
+      ],
+      "battle": [
+        "kind",
+        "round",
+        "battleRounds",
+        "units",
+        "logs",
+        "skillReady",
+        "damage",
+        "taken",
+        "drop",
+        "waitingAction"
+      ],
+      "settlement": [
+        "battleRounds",
+        "frameSummary",
+        "damage",
+        "taken",
+        "drop",
+        "win",
+        "ts"
+      ],
+      "note": "联机版 snapshot.player.fight 字段同形；单机无真实对手玩家，opponent 用本地 NPC 常量表填充"
+    },
+    "playerBase": {
+      "hp": 100,
+      "hpMax": 100,
+      "zhenyuan": 50,
+      "zhenyuanMax": 50,
+      "power": 12,
+      "speed": 10,
+      "zhuan": 1,
+      "equipped": [
+        "月光蛊",
+        "溪流蛊",
+        "熊力蛊",
+        "灵涎蛊"
+      ],
+      "skills": [
+        {
+          "name": "月光蛊",
+          "cost": 50,
+          "cooldown": 0,
+          "ready": true,
+          "rank": 1,
+          "canCast": true
+        },
+        {
+          "name": "溪流蛊",
+          "cost": 40,
+          "cooldown": 0,
+          "ready": true,
+          "rank": 1,
+          "canCast": true
+        },
+        {
+          "name": "熊力蛊",
+          "cost": 30,
+          "cooldown": 0,
+          "ready": true,
+          "rank": 1,
+          "canCast": true
+        },
+        {
+          "name": "灵涎蛊",
+          "cost": 30,
+          "cooldown": 0,
+          "ready": true,
+          "rank": 1,
+          "canCast": true
+        }
+      ],
+      "skillCd": {},
+      "waitingAction": false,
+      "progress": {
+        "me": 0,
+        "e1": 0
+      },
+      "opponent": {
+        "name": "野猪",
+        "hp": 0,
+        "max": 90,
+        "atk": 6,
+        "speed": 8,
+        "power": 6,
+        "shield": 0,
+        "statuses": {},
+        "traits": [
+          {
+            "type": "charge",
+            "name": "拱撞"
+          }
+        ],
+        "skills": [
+          {
+            "name": "扑击",
+            "cost": 0,
+            "cooldown": 0,
+            "ready": true
+          }
+        ]
+      },
+      "battleRounds": 0,
+      "damage": 0,
+      "taken": 0,
+      "drop": null,
+      "battlePhase": "idle"
+    },
+    "playerNow": {
+      "hp": 100,
+      "hpMax": 100,
+      "zhenyuan": 50,
+      "zhenyuanMax": 50,
+      "power": 12,
+      "speed": 10,
+      "zhuan": 1,
+      "equipped": [
+        "月光蛊",
+        "溪流蛊",
+        "熊力蛊",
+        "灵涎蛊"
+      ],
+      "skills": [
+        {
+          "name": "月光蛊",
+          "cost": 50,
+          "cooldown": 0,
+          "ready": true,
+          "rank": 1,
+          "canCast": true
+        },
+        {
+          "name": "溪流蛊",
+          "cost": 40,
+          "cooldown": 0,
+          "ready": true,
+          "rank": 1,
+          "canCast": true
+        },
+        {
+          "name": "熊力蛊",
+          "cost": 30,
+          "cooldown": 0,
+          "ready": true,
+          "rank": 1,
+          "canCast": true
+        },
+        {
+          "name": "灵涎蛊",
+          "cost": 30,
+          "cooldown": 0,
+          "ready": true,
+          "rank": 1,
+          "canCast": true
+        }
+      ],
+      "skillCd": {},
+      "waitingAction": false,
+      "progress": {
+        "me": 0,
+        "e1": 0
+      },
+      "opponent": {
+        "name": "野猪",
+        "hp": 0,
+        "max": 90,
+        "atk": 6,
+        "speed": 8,
+        "power": 6,
+        "shield": 0,
+        "statuses": {},
+        "traits": [
+          {
+            "type": "charge",
+            "name": "拱撞"
+          }
+        ],
+        "skills": [
+          {
+            "name": "扑击",
+            "cost": 0,
+            "cooldown": 0,
+            "ready": true
+          }
+        ]
+      },
+      "battleRounds": 0,
+      "damage": 0,
+      "taken": 0,
+      "drop": null,
+      "battlePhase": "idle"
+    },
+    "lastSettlement": null,
+    "battlePhase": "idle",
+    "frameSummary": [],
+    "battleAnimFrames": 0,
+    "battleFrameIntervalMs": 0,
+    "battleHistory": [],
+    "animFrames": 0,
+    "posFrom": null,
+    "posTo": null,
+    "frameIntervalMs": 0,
+    "frameIntervalsMs": [],
+    "animDurationMs": 220,
+    "animPathLen": 0,
+    "animAborted": false,
+    "animHistory": [],
+    "tuningConsumed": {
+      "moveAnimMs": 220,
+      "hitFlashMs": 0,
+      "cameraShakeMs": 0,
+      "attackWindupMs": 0
+    },
+    "diagnostics": {
+      "renderFrameCount": 0,
+      "lastFrameTs": 0,
+      "lastFrameType": "",
+      "readyState": "complete",
+      "viewState": "qm-phase-login",
+      "phase": "login",
+      "kaiActive": false,
+      "battle": {
+        "running": false,
+        "stoppedIdle": true,
+        "animFrames": 0,
+        "frameIntervalMs": 0,
+        "durationMs": 220,
+        "history": [],
+        "fightCardOn": false,
+        "qmBattle": false,
+        "playerFight": false
+      },
+      "earlyStartedAt": 1796435393763,
+      "earlyErrors": [],
+      "earlyRejections": [],
+      "earlyReadyStates": [],
+      "containers": [
+        {
+          "id": "login",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 13,
+          "hidden": false
+        },
+        {
+          "id": "world",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 2,
+          "hidden": false
+        },
+        {
+          "id": "kai",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 7,
+          "hidden": false
+        },
+        {
+          "id": "mapGrid",
+          "exists": true,
+          "display": "grid",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "panel",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "tilebar",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 3,
+          "hidden": false
+        },
+        {
+          "id": "miniWrap",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 3,
+          "hidden": false
+        },
+        {
+          "id": "qmOfflineBar",
+          "exists": false,
+          "display": "missing",
+          "w": 0,
+          "h": 0
+        },
+        {
+          "id": "refineBar",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "cxDetail",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 1,
+          "hidden": true
+        },
+        {
+          "id": "modal",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 1,
+          "hidden": false
+        },
+        {
+          "id": "log",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "mapTitle",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "tbName",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "tbDesc",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "status",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "bigMap",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 4,
+          "hidden": false
+        },
+        {
+          "id": "btnBag",
+          "exists": true,
+          "display": "inline-block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "btnCodex",
+          "exists": true,
+          "display": "inline-block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "btnStone",
+          "exists": true,
+          "display": "inline-block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "btnKaiLocal",
+          "exists": true,
+          "display": "inline-block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "btnLoginReport",
+          "exists": true,
+          "display": "inline-block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "fightCard",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 5,
+          "hidden": false
+        },
+        {
+          "id": "btStage",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 3,
+          "hidden": false
+        },
+        {
+          "id": "btTrack",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "btEnemyRow",
+          "exists": true,
+          "display": "flex",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "btAllyRow",
+          "exists": true,
+          "display": "flex",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "btLog",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "actPanel",
+          "exists": true,
+          "display": "none",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "fightStat",
+          "exists": true,
+          "display": "block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "btnFight",
+          "exists": true,
+          "display": "inline-block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "btnFightLeave",
+          "exists": true,
+          "display": "inline-block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        },
+        {
+          "id": "btnBattleReport",
+          "exists": true,
+          "display": "inline-block",
+          "w": 800,
+          "h": 400,
+          "x": 0,
+          "y": 0,
+          "children": 0,
+          "hidden": false
+        }
+      ],
+      "canvases": [
+        {
+          "id": "miniMap",
+          "exists": true,
+          "width": 176,
+          "height": 128,
+          "clientWidth": 0,
+          "clientHeight": 0,
+          "rectW": 176,
+          "rectH": 128,
+          "cssWidth": "",
+          "cssHeight": "",
+          "lastResize": null,
+          "display": "block"
+        },
+        {
+          "id": "bmCanvas",
+          "exists": true,
+          "width": 300,
+          "height": 150,
+          "clientWidth": 0,
+          "clientHeight": 0,
+          "rectW": 176,
+          "rectH": 128,
+          "cssWidth": "",
+          "cssHeight": "",
+          "lastResize": null,
+          "display": ""
+        }
+      ],
+      "resourceFailures": [],
+      "anim": {
+        "running": false,
+        "privacyOk": false,
+        "hidden": false,
+        "animFrames": 0,
+        "posFrom": null,
+        "posTo": null,
+        "posNow": null,
+        "pathLen": 0,
+        "durationMs": 220,
+        "frameIntervalMs": 0,
+        "last": null,
+        "history": [],
+        "fx": {
+          "flashMs": 0,
+          "shakeMs": 0,
+          "windupMs": 0
+        }
+      },
+      "toolbar": {
+        "folded": true,
+        "left": null,
+        "top": null,
+        "dragging": false,
+        "userMoved": false,
+        "pinned": false
+      }
+    },
+    "note": "【沙盒模拟 · 非真机】登录态导出：验证 qm-phase-login / containers 快照 / 工具条未创建。",
+    "sandbox_sample": true
+  },
+  "bugs": [],
+  "recent_log": [],
+  "feedback": [],
+  "tuning": {
+    "hitFlashMs": 120,
+    "cameraShakeMs": 180,
+    "moveAnimMs": 220,
+    "attackWindupMs": 260,
+    "comboWindowMs": 420,
+    "dropCurve": [
+      1,
+      0.72,
+      0.5,
+      0.34
+    ],
+    "artBase": "art/",
+    "logLimit": 200
+  }
+}

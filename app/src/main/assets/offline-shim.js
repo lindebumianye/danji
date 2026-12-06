@@ -34,6 +34,18 @@
   var LOCAL_GIFT_POOL = ['月光蛊', '溪流蛊', '熊力蛊', '灵涎蛊',
                          '石皮蛊', '草傀蛊', '火苗蛊', '水箭蛊'];
   function giftPoolLocal() { return LOCAL_GIFT_POOL.slice(); }
+  /* 版本标识单一真源：优先读原生 BuildConfig（QMApp.getVersionName），
+     不再把 offline-0.x 写死在应用信息页 / 字段契约 / Bug 报告里。
+     联机 main 动一次、跑一次 align_golden.py --bump-version，前端自动跟着变。 */
+  function appVersionLocal() {
+    try {
+      if (window.QMApp && typeof window.QMApp.getVersionName === 'function') {
+        var v = window.QMApp.getVersionName();
+        if (v) return String(v);
+      }
+    } catch (e) { }
+    return 'offline-0.11';
+  }
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
   var NAT = null;
@@ -310,7 +322,7 @@
         /* v0.1.8：tasks 数组字段（最多 MAX_TASKS 条），老档 p.task 由迁移逻辑补进 */
         tasks: [],
         logs: [
-          '单机公测包 offline-0.5 已就绪（本地玩法内容已接上）',
+          '单机公测包 ' + appVersionLocal() + ' 已就绪（本地玩法内容已接上）',
           '点地图格可移动；工具条可收缩、可拖动',
           '图鉴含 152 张蛊虫立绘；所有数据仅存本机'
         ],
@@ -960,7 +972,7 @@
   /* ---- 同一份字段契约：战斗帧、playerBase / playerNow / lastSettlement、
          Bug 报告、验收对照表全部由 contractSnapshot() 与这份清单生成 ---- */
   var FIELD_CONTRACT = {
-    edition: 'offline-0.6',
+    edition: appVersionLocal(),
     me: ['hp','hpMax','zhenyuan','zhenyuanMax','power','speed','zhuan',
          'equipped','skills','skillCd','waitingAction','progress.me'],
     opponent: ['name','hp','max','atk','speed','power','shield','statuses',
@@ -1812,7 +1824,7 @@
 
   /* ---------- 纯本地意图分发（全局唯一 send 落点，无任何连接对象） ---------- */
   var api = window.QM_OFFLINE = {
-    version: 'offline-0.6',
+    version: appVersionLocal(),
     start: function () {
       /* 隐私门控「同意并进入」后才置 true；未同意时 QM_ANIM 一律不启动 rAF */
       A.privacyOk = true;
@@ -1877,7 +1889,7 @@
     emitBattleFrame: function (frame) { return emitBattleFrame(frame); },
     battleState: function () {
       var L = localState(), st = S.state || {}, p = st.player || {};
-      return { version: 'offline-0.6', approach: 'A', battlePhase: L.battlePhase,
+      return { version: appVersionLocal(), approach: 'A', battlePhase: L.battlePhase,
                battleRounds: L.battleRounds, battle: L.battle ? {
                  enemy: L.battle.enemy, hp: L.battle.hp, hpMax: L.battle.hpMax,
                  round: L.battle.round, source: L.battle.source, kind: L.battle.kind } : null,

@@ -5,8 +5,8 @@ plugins {
 // 纯离线单机公测包：没有任何服务器地址、凭证、签名指纹、邀请码的注入。
 // 签名只在 GitHub Actions 通过环境变量注入 Secrets 时生效；
 // 本机 AS 构建不读任何 keystore 文件，也不覆盖既有 .jks / 后台签名 MD5。
-def appVersionName = (project.findProperty('QM_APP_VERSION_NAME') ?: 'offline-0.6').toString().trim()
-def appVersionCode = (project.findProperty('QM_APP_VERSION_CODE') ?: '23').toString().trim().toInteger()
+def appVersionName = (project.findProperty('QM_APP_VERSION_NAME') ?: 'offline-0.11').toString().trim()
+def appVersionCode = (project.findProperty('QM_APP_VERSION_CODE') ?: '24').toString().trim().toInteger()
 
 def ciStoreFile = System.getenv('QM_SIGNING_STORE_FILE')
 def ciStorePassword = System.getenv('QM_SIGNING_STORE_PASSWORD')

@@ -37,7 +37,7 @@
 | 项 | 值 |
 |---|---|
 | applicationId | `com.tencent.qingmao.offline`（debug / release 一致） |
-| versionName / versionCode | `offline-0.3` / `20` |
+| versionName / versionCode | `offline-0.6` / `23` |
 | 签名 | 默认 `androiddebugkey`；配 CI Secrets 后可出正式签名包 |
 | 默认产物 | `app/build/outputs/apk/debug/app-debug.apk`；配 CI 签名 Secrets 后可出 `app-release.apk` |
 | App 名 | `蛊仙传 · 单机公测` |
@@ -104,3 +104,6 @@
 - `.github/workflows/offline-apk.yml` 是本轮新增的**单机版打包 CI**（仅构建期联网）；
   推到 `lindebumianye/danjiw` 后自动出 APK，详见 `部署说明.md`。
   **本分支仍是单机专用，不合并进联机正式工程。**
+
+> **0.6 续修**：原战斗面板复用（A 类本地帧发生器）、字段契约与三份 Bug 报告，
+> 详见 `修复说明_06_战斗面板复用与字段契约.md`；本文的加载链路 / 零联网结论仍成立。
