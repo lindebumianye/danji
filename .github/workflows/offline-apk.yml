@@ -35,19 +35,38 @@ jobs:
 
       - name: 装 platform / build-tools
         run: |
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/cmdline-tools/16.0/bin:$PATH"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$SDK/cmdline-tools/latest/bin:$SDK/cmdline-tools/16.0/bin:$PATH"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
           sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools" > /dev/null
 
-      - name: 仓库自检（零联网 / 零权限 / 152 张立绘）
+      - name: 仓库自检（零联网 / 零权限 / 565 张立绘 / 三项区分 / 134 项）
         run: |
-          python3 -m pip install --quiet pillow
+          if ! python3 -c 'import PIL' 2>/dev/null; then
+            python3 -m pip install --quiet pillow || \
+              python3 -m pip install --quiet --break-system-packages pillow
+          fi
           python3 tools/verify_gu_art.py
 
       - name: 构建 debug APK（默认产物，可直接安装 / 分发公测）
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon
+          set +e
+          ./gradlew assembleDebug --no-daemon --stacktrace --info 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            echo "::group::Gradle 失败上下文（最后 120 行）"
+            tail -120 "$RUNNER_TEMP/gradle-build.log"
+            echo "::endgroup::"
+            echo "::group::Gradle daemon 日志"
+            find "$HOME/.gradle/daemon" -name '*.out.log' -type f -exec tail -60 {} \; 2>/dev/null | tail -120
+            echo "::endgroup::"
+            echo "::group::app/build 目录"
+            find app/build -maxdepth 3 -type f 2>/dev/null | head -60
+            echo "::endgroup::"
+          fi
+          exit "$rc"
 
       - name: 可选：用仓库 Secrets 签名 release APK
         if: ${{ env.KS_B64 != '' }}
