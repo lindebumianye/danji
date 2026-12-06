@@ -10,3 +10,10 @@ pluginManagement {
 // 也不再配置任何第三方 Maven 仓库。
 rootProject.name = 'QingMaoOffline'
 include ':app'
+
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
