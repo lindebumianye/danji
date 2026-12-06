@@ -381,6 +381,9 @@
   function saveState() {
     if (!S.state) return;
     S.state.tuning = T;                 // 调参随存档一起导出，便于写「数值结论」
+    /* offline-0.16 / B5：本地榜挂到联机 openBounty() 预留的钩子，
+       并让 player.tasks 与 player.task 保持同形（「在身 0/3」才读得到）。 */
+    try { syncBoardOverride(); } catch (e) { }
     try { store.set('state_v1', JSON.stringify(S.state)); } catch (e) { }
   }
   function logIntent(o) {
@@ -409,7 +412,10 @@
     }
     if (retry < 5) setTimeout(function () { emitFrame(frame, retry + 1); }, 80);
   }
-  function renderFrame(retry) { emitFrame(snapshotFrame(), retry); }
+  function renderFrame(retry) {
+    try { syncBarSuppression(); } catch (e) { }
+    emitFrame(snapshotFrame(), retry);
+  }
 
   /* ================= offline-0.4：本地补间动画（rAF / VSYNC 对齐） =================
      修复前：一次 move_path 意图只画 1 帧（直接赋值新位置），角色「瞬移」；
@@ -555,6 +561,21 @@
     }
     stopMove();                              // 打断上一次移动
     A.from = from; A.to = to; A.path = path;
+    /* offline-0.16 / B1：路径一确定就【逐格】roll，不受动画被打断影响。
+       0.15 只在 finishMove 判「整段起点→终点」一次；而 stopMove() 打断
+       上一次移动时根本不调 finishMove，所以真机快速连点 / 跨 6 格点击
+       全程 checked:false、cd:0、miss:0。gridPath 每格相邻，正好逐段喂
+       ENGINE.encounter 的 danger-to-danger 与「冷却按每次移动递减」。 */
+    var _enc = rollPathEncounters(path);
+    if (_enc) {
+      A.running = false;
+      startLocalBattle('encounter', _enc.tier === 'boss' ? '野猪王' : null);
+      traceLocal(localState().moveTrace,
+        { type: 'encounter_battle', kind: _enc.tier === 'boss' ? '野猪王' : '野猪',
+          tile: _enc.toTile, step: _enc.step }, 40);
+      saveState();
+      return;                 /* 停在遇敌处，不启动移动补间 */
+    }
     /* offline-0.7：0.15 秒 / 格。总时长 = (格数-1) × moveStepMs，逐格插值；
        长路径不封顶，按格数线性累加，跨 3~5 格能数出逐格过程。
        animFrames / frameIntervalMs / posFrom / posTo 诊断字段保持原样。 */
@@ -618,9 +639,10 @@
     A.history.push(A.last); if (A.history.length > 8) A.history.shift();
     A.running = false;
     clearFx();
-    /* offline-0.15：移动落定后按「危险格 → 危险格」做本地遇敌 roll。
-       只在这一刻判一次，不改逐格补间、不改网格/zoom、不产生屏中日志。 */
-    if (!aborted) { try { tryLocalEncounter(A.from, { r: r, c: c }); } catch (e) { } }
+    /* offline-0.16：逐格遇敌已在 startMove() 路径确定时判过（不受打断影响）；
+       这里只做落定后的地图增量刷新与浮层让位同步，不改逐格补间 / 网格 / zoom。 */
+    if (!aborted) { try { refreshMaps(); } catch (e) { } }
+    try { syncBarSuppression(); } catch (e) { }
     saveState();
     /* 不再 toast：屏中飘字 / 状态条全部去掉，保留当前格高亮与小地图光点 */
   }
@@ -920,6 +942,9 @@
     return L.lastEncounter;
   }
   window.QM_LOCAL_ENCOUNTER = tryLocalEncounter;   /* 验收探针 */
+  /* offline-0.16 / B1：逐格路径 roll 的验收入口，可直接喂一条竹林路径 */
+  window.QM_ROLL_PATH = function (path) { return rollPathEncounters(path); };
+
   var BATTLE_SKILLS = [
     { name:'月光蛊', cost:50, cooldown:1 },
     { name:'溪流蛊', cost:40, cooldown:1 },
@@ -1031,6 +1056,8 @@
       hpAfter:0, zhenyuanAfter:0, leftYears:0, burnedDays:0,
       seaRatio:0, qiaoCap:0, zhenyuanMax:0, talentRate:0 };
     for (var i = 0; i < n; i++) settleOneDay(st, acc);
+    /* offline-0.16 / B5：委托随游戏日超时失效（明确提示，不静默） */
+    try { expireTasks(n); } catch (e) { }
     L.lastSettledDay = cur;
     var ds = {
       type: 'day', dayBefore: dayBefore, dayAfter: cur, delta: acc,
@@ -1612,6 +1639,12 @@
       st.player.task.done = true;
       if (st.player.task.event) st.player.task.event.done = true;
     }
+    /* offline-0.16 / B5：同步在身任务数组，qm018 悬赏榜的「已打完」才读得到 */
+    if (Array.isArray(st.player.tasks)) {
+      st.player.tasks.forEach(function (t) {
+        if (t && t.id === tid) { t.done = true; if (t.event) t.event.done = true; }
+      });
+    }
     /* offline-0.15：先算倍率，再把【全部】奖励一次性写回背包与存档。
        修复前只写 exp / stones，drop.材料 从来没进过 inventory，
        所以「结算弹了获得奖励、背包却空着、重进也没了」。 */
@@ -1690,6 +1723,10 @@
 
   /* ---------- 悬赏榜：揭榜 / 交差 / 完成态 ---------- */
   function localBountyOpen() {
+    /* offline-0.16 / B5：qm018 的 window.openBounty() 读
+       QM3L_BOARD_OVERRIDE || me.board || window.board；单机三者全空，
+       于是「本月 0 张 / 本月榜单：（空）」。每次开榜前刷新本地榜。 */
+    try { syncBoardOverride(); } catch (e) { }
     try { if (typeof window.openBounty === 'function') { window.openBounty(); return true; } }
     catch (e) { }
     var L = localState(), h = '<div class="kv">本地悬赏榜 · 共 ' + LOCAL_BOARD.length + ' 张</div>';
@@ -1702,7 +1739,7 @@
     return true;
   }
   function localAcceptTask(id) {
-    var L = localState(), st = S.state, x = null;
+    var L = localState(), st = S.state, pl = st.player, x = null;
     LOCAL_BOARD.forEach(function (b) { if (b.id === id) x = b; });
     if (!x) return false;
     if (L.completed[id]) {
@@ -1710,27 +1747,29 @@
         '<div style="margin-top:8px"><button class="mini" data-lclose>关闭</button></div>', bindClose);
       return true;
     }
-    if (st.player.task) {
-      localModal('悬 赏 榜', '<div class="kv">手上已有委托「' + escLocal(st.player.task.name) +
-        '」，先交差再揭新榜。</div><div style="margin-top:8px">' +
-        '<button class="mini" data-lsubmit>去交差</button>' +
-        '<button class="mini" data-lclose>关闭</button></div>', function (box) {
-        bindClose(box);
-        var s = box.querySelector('[data-lsubmit]');
-        if (s) s.onclick = function () { window.QM_OFFLINE.intent({ type:'submit_task' }); };
-      });
+    /* offline-0.16 / B5：在身上限 3 条，不再只许 1 条 */
+    try { syncBoardOverride(); } catch (e) { }
+    pl.tasks = Array.isArray(pl.tasks) ? pl.tasks : [];
+    if (pl.tasks.length >= MAX_TASKS) {
+      localModal('悬 赏 榜', '<div class="kv">在身委托已满（最多同时 ' + MAX_TASKS +
+        ' 条），先交差再揭新榜。</div>' +
+        '<div style="margin-top:8px"><button class="mini" data-lclose>关闭</button></div>', bindClose);
       return true;
     }
-    st.player.task = {
-      id: x.id, name: x.委托名, faction: '青茅山', remain: 5, done: false, 辑: '第一辑',
+    var t = {
+      id: x.id, name: x.委托名, faction: '青茅山', remain: 5, done: false,
+      辑: '第一辑', 转数档: 1,
       完成文本: '执事验过印记，榜纸揭下来了。', 提交物: [],
       reward: { 元石: x.奖励元石, 功绩: x.奖励功绩, 经验: x.经验 },
       event: { r: st.tile.r, c: st.tile.c + 2, tile: '空地', done: false }
     };
+    pl.tasks.push(t);
+    pl.task = t;                 /* 兼容既有 settleBattle / 单任务渲染 */
     L.taskId = id;
     saveState(); renderFrame(0);
     localModal('揭 榜 成 功', '<div class="kv" style="font-size:11px;line-height:1.9">' +
-      '已接取 <b>' + escLocal(x.委托名) + '</b><br>目标：' + escLocal(x.目标) +
+      '已接取 <b>' + escLocal(x.委托名) + '</b>（在身 ' + pl.tasks.length + '/' + MAX_TASKS + '）<br>' +
+      '目标：' + escLocal(x.目标) +
       '<br>奖励：元石 ' + x.奖励元石 + ' · 功绩 ' + x.奖励功绩 + ' · 经验 ' + x.经验 +
       '<br>委托事件刷在 r' + st.tile.r + ' c' + (st.tile.c + 2) +
       '，打赢那一场即可回榜交差。</div>' +
@@ -1746,22 +1785,29 @@
     });
     return true;
   }
-  function localSubmitTask() {
-    var L = localState(), st = S.state, T = st.player.task;
+  function localSubmitTask(taskId) {
+    var L = localState(), st = S.state, pl = st.player, T = null;
+    try { syncBoardOverride(); } catch (e) { }
+    pl.tasks = Array.isArray(pl.tasks) ? pl.tasks : [];
+    if (taskId) {
+      for (var ti = 0; ti < pl.tasks.length; ti++)
+        if (pl.tasks[ti] && pl.tasks[ti].id === taskId) { T = pl.tasks[ti]; break; }
+    }
+    if (!T) T = pl.task;
     if (!T || !T.done) {
       localModal('悬 赏 榜', '<div class="kv">' + (T ? '委托还没打完，先去触发委托事件。' : '手上没有可提交的委托。') +
         '</div><div style="margin-top:8px"><button class="mini" data-lclose>关闭</button></div>', bindClose);
       return true;
     }
     var rw = T.reward || {};
-    /* offline-0.15：悬赏奖励也走同一套入包链路，并带一份本地材料，
-       让「结算后背包立刻有东西」在悬赏路径同样成立。 */
+    /* 0.15 已接入 grantLocal，这里继续复用同一套入包链路 + 去重 */
     var _grant = grantLocal({
       元石: rw.元石, 功绩: rw.功绩, 经验: rw.经验,
       材料: T.奖励物品 || '兽骨×1'
     }, 'bounty', 'bounty:' + (T.id || 'unknown'));
     if (T.id) L.completed[T.id] = true;
-    st.player.task = null; L.taskId = null;
+    pl.tasks = pl.tasks.filter(function (q) { return q && q.id !== T.id; });
+    pl.task = null; L.taskId = null;
     saveState(); renderFrame(0);
     localModal('交 差 结 算', '<div class="kv" style="font-size:11px;line-height:1.9">' +
       '委托「' + escLocal(T.name) + '」已提交。<br>元石 +' + (+rw.元石 || 0) +
@@ -1835,7 +1881,7 @@
       : ('第 ' + Math.min(k.round + 1, 3) + ' / 3 次');
     if (stat) stat.innerHTML = '当前 <b style="color:var(--gold);font-size:20px">' + k.step +
       '</b> 步 · 三次走完<b>只能选一个天赋</b>，不可重刷<br>' +
-      '<span style="color:var(--dim)">点「前进」推进，每 4 步结算一次；本地开窍流程，结算写本机存档。</span>' +
+      '<span style="color:var(--dim)">按住「前进」每 0.2 秒一步、松手只暂停；每 4 步按同源规则做一次天赋强度判定（品阶 / 元海），三次走完只能选一个，结算写本机存档。</span>' +
       '<div style="margin-top:6px"><button class="mini" id="kaiLeaveLocal">返回青茅山（稍后再来）</button></div>';
     if (res) {
       res.innerHTML = '';
@@ -1844,7 +1890,7 @@
         if (!r) { d.className = 'res empty'; d.textContent = '天赋 ' + (i + 1) + ' · 未结算'; }
         else {
           d.className = 'res' + (k.picked === i ? ' on' : '');
-          d.innerHTML = '<div class="lb">天赋 ' + (i + 1) + '</div><div class="g">' + escLocal(r.name) +
+          d.innerHTML = '<div class="lb">天赋 ' + (i + 1) + ' · 强度 ' + escLocal(r.grade || r.name) + '</div><div class="g">' + escLocal(r.name) +
             '</div><div class="s">' + r.steps + ' 步 · 元海 ' + (r.sea * 100).toFixed(1) + '%</div>';
           (function (idx) {
             d.onclick = function () { window.QM_OFFLINE.intent({ type:'kaiqiao_pick', index:idx }); };
@@ -1853,45 +1899,70 @@
         res.appendChild(d);
       }
     }
-    if (hold) { hold.disabled = k.done; hold.textContent = k.done ? '已 走 完' : '前 进（点一下走一步）'; }
+    if (hold) { hold.disabled = k.done;
+      hold.textContent = k.done ? '已 走 完' : '长 按 前 进（每 0.2 秒一步 · 松手暂停）'; }
     var lv = document.getElementById('kaiLeaveLocal');
     if (lv) lv.onclick = function () { window.QM_OFFLINE.intent({ type:'kai_leave' }); };
   }
   function localKaiStep() {
-    var L = localState(), k = L.kai;
+    var L = localState(), k = L.kai, E = window.ENGINE;
     if (k.done) return true;
-    k.step++;
-    if (k.step >= 4) {
-      var t = LOCAL_TALENTS[k.round % LOCAL_TALENTS.length];
-      k.results.push({ name:t.name, steps:k.step, sea:t.sea });
+    /* offline-0.16 / B2：改用同源 ENGINE.kaiStep —— 自带 probOf(n) 失败
+       概率（1–10 必成 / 11–20 95% / 21–50 每步 −1% ）与 capStep=50 封顶。
+       0.15 只是 k.step++ 并把本地造的 LOCAL_TALENTS 塞进 results，
+       既没有强度判定也没有品阶。 */
+    var one = (E && typeof E.kaiStep === 'function')
+      ? E.kaiStep({ step: k.step }, Math.random)
+      : { step: k.step + 1, failed: false, capped: false };
+    k.step = Number(one.step != null ? one.step : k.step + 1);
+    k.totalStep = (Number(k.totalStep) || 0) + (one.failed ? 0 : 1);
+    k.lastRoll = { step: k.step, totalStep: k.totalStep,
+                   failed: !!one.failed, capped: !!one.capped };
+    if (k.step >= 4 || one.capped) {
+      /* 同源天赋强度判定：grade0(累计步数) → 品阶；seaOf → 元海占比 */
+      var se = (E && typeof E.kaiSettle === 'function')
+        ? E.kaiSettle(k.totalStep, one.capped ? '封顶' : '结算')
+        : { steps: k.totalStep, name: '丁等', sea: 0.12, reason: '本地兜底' };
+      k.results.push({ name: se.name, grade: se.name, steps: se.steps,
+                       sea: se.sea, reason: se.reason || '' });
       k.round++; k.step = 0;
-      if (k.round >= 3) k.done = true;
+      if (k.round >= 3) k.done = true;   /* 仍是三次选一，不可重刷 */
     }
     saveState(); renderLocalKai();
     return true;
   }
   function localKaiPick(i) {
-    var L = localState(), k = L.kai, st = S.state;
+    var L = localState(), k = L.kai, st = S.state, E = window.ENGINE;
     if (!k.done || k.picked >= 0) return true;
-    var t = LOCAL_TALENTS[i % LOCAL_TALENTS.length];
+    var r = k.results[i] || k.results[0] ||
+            { name: '丁等', grade: '丁等', steps: k.totalStep || 12, sea: 0.12 };
+    var t = LOCAL_TALENTS[i % LOCAL_TALENTS.length];   /* 日增率仍用本地表 */
     k.picked = i;
-    st.player.aptitude = String(t.name).split(' · ')[0];
+    /* offline-0.16 / B2：品阶与元海按 v0.1.8 同源口径（开窍累计步数） */
+    st.player.aptitude = r.grade || r.name || '丁等';
     st.player.talentRate = t.rate;
-    st.player.seaRatio = t.sea;
-    st.player.kai = { done:true, picked:i, results:k.results.slice() };
-    /* offline-0.15：开窍礼盒与任选蛊走同一套入包链路，
-       此前 giftPool / giftItem 只是挂在各处的哑数据，从未发放。 */
+    st.player.seaRatio = (E && typeof E.seaOf === 'function')
+      ? E.seaOf(Number(r.steps) || k.totalStep || 12)
+      : (Number(r.sea) || 0.12);
+    st.player.kai = { done: true, picked: i, grade: r.grade || r.name,
+                      steps: Number(r.steps) || k.totalStep || 0,
+                      sea: st.player.seaRatio, results: k.results.slice() };
+    /* 0.15：开窍礼盒与任选蛊走同一套入包链路，key 固定 → 只发一次 */
     var _grant = grantLocal({
       礼盒: st.player.giftItem || '开窍礼盒',
       蛊虫: (st.player.giftPool && st.player.giftPool[0]) || '月光蛊'
     }, 'kai', 'kai:once');
     L.kaiDone = true;
+    saveState();     /* ← A2：0.15 在 grantLocal 之后才置 kaiDone，没再写盘 */
     localKaiLeave(false);
     localModal('开 窍 大 典 · 礼 成', '<div class="kv" style="font-size:11px;line-height:1.9">' +
-      '选定天赋 <b>' + escLocal(t.name) + '</b><br>元海 ' + (t.sea * 100).toFixed(1) +
-      '% · 天赋日增 ' + (t.rate * 100).toFixed(1) + '%<br>' +
+      '天赋强度判定：<b>' + escLocal(st.player.kai.grade) + '</b>（' +
+      st.player.kai.steps + ' 步' +
+      (E && typeof E.seaText === 'function' ? ' · ' + E.seaText(st.player.seaRatio) : '') + '）<br>' +
+      '元海 ' + (st.player.seaRatio * 100).toFixed(1) + '% · 天赋日增 ' +
+      (t.rate * 100).toFixed(1) + '%<br>' +
       '礼成赐物：' + escLocal((_grant.added || []).join('、') || '无') +
-      '<br>已写入本机存档，开窍不可重刷。</div>' +
+      '<br>结果已写入本机存档与人物面板，开窍不可重刷。</div>' +
       '<div style="margin-top:8px"><button class="mini" data-lclose>返回青茅山</button></div>', bindClose);
     return true;
   }
@@ -1905,9 +1976,222 @@
     try { if (window.me) window.me.phase = 'world'; } catch (e) { }
     var el = document.getElementById('kai'); if (el) el.style.display = 'none';
     var w = document.getElementById('world'); if (w) w.style.display = 'block';
+    try { syncBarSuppression(); } catch (e) { }
     renderFrame(0);
-    if (notify) localModal('开 窍 大 典', '<div class="kv">已返回青茅山，随时可从玩家面板再触发。</div>' +
+    saveState();     /* A2：开窍进度 / kaiDone 随返回一起落盘 */
+    if (notify) localModal('开 窍 大 典',
+      '<div class="kv">已返回青茅山。随时可从<b>玩家面板「开 窍 大 典」</b>' +
+      '按钮再触发（反馈浮层里也保留了一份入口）。</div>' +
       '<div style="margin-top:8px"><button class="mini" data-lclose>关闭</button></div>', bindClose);
+    return true;
+  }
+
+
+  /* ================= offline-0.16 · A1：全屏 / 模态流程让位 ================= */
+  function syncBarSuppression() {
+    try {
+      var b = document.body; if (!b) return;
+      var modal = document.getElementById('modal'),
+          big = document.getElementById('bigMap'),
+          kai = document.getElementById('kai'),
+          km = document.getElementById('kmQiao');
+      var active =
+        (modal && modal.classList.contains('on')) ||
+        (big && big.classList.contains('on')) ||
+        (kai && kai.style.display === 'block') ||
+        b.classList.contains('qm-phase-kai') ||
+        b.classList.contains('qm-battle') ||
+        (km && km.classList.contains('on'));
+      b.classList.toggle('qm-bar-suppressed', !!active);
+    } catch (e) { }
+  }
+  function startBarObserver() {
+    if (window.QM_BAR_OBSERVER_STARTED) return;
+    window.QM_BAR_OBSERVER_STARTED = true;
+    syncBarSuppression();
+    try {
+      if (typeof MutationObserver !== 'undefined') {
+        var mo = new MutationObserver(syncBarSuppression);
+        mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+        ['modal', 'bigMap', 'kmQiao', 'kai'].forEach(function (id) {
+          var e = document.getElementById(id);
+          if (e) mo.observe(e, { attributes: true, attributeFilter: ['class', 'style'] });
+        });
+      }
+    } catch (e) { }
+  }
+  window.QM_BAR_STATE_EXT = function () {
+    return { suppressed: !!(document.body &&
+             document.body.classList.contains('qm-bar-suppressed')) };
+  };
+
+  /* ================= offline-0.16 · B1：逐格遇敌 roll =================
+     联机口径 ENCOUNTER_MODE='danger-to-danger' + 「冷却按每次移动递减」，
+     一次「移动」= 相邻一格。gridPath 返回的正是逐格路径（含起点），
+     所以逐段喂 ENGINE.encounter，cd / miss / pity 全部由同源引擎维护。
+     不补概率表、不改 engine.js、不请求服务端。 */
+  function rollPathEncounters(path) {
+    var E = window.ENGINE, L = localState();
+    if (!E || typeof E.encounter !== 'function' || !path || path.length < 2) return null;
+    L.encounterState = L.encounterState || { cd: 0, miss: 0 };
+    L.encounterLog = L.encounterLog || [];
+    var hitRec = null;
+    for (var i = 1; i < path.length; i++) {
+      var a = path[i - 1], b = path[i], f = '', g = '';
+      try {
+        f = (E.tileWorld ? E.tileWorld(a.r, a.c) : '') || '草地';
+        g = (E.tileWorld ? E.tileWorld(b.r, b.c) : '') || '草地';
+      } catch (e) { continue; }
+      var res;
+      try {
+        res = E.encounter(f, g, L.encounterState, Math.random, null,
+                          (E.WORLD && E.WORLD.DEEP_TILES) || null);
+      } catch (e) { continue; }
+      L.encounterState.cd = res.cd;
+      L.encounterState.miss = res.miss;
+      var rec = {
+        step: i, fromTile: f, toTile: g,
+        checked: !!res.checked, hit: !!res.hit, tier: res.tier || null,
+        pity: !!res.pity, cd: res.cd, miss: res.miss,
+        rateNormal: res.rateNormal, rateBoss: res.rateBoss, ts: Date.now()
+      };
+      /* lastEncounter 指向本次路径最后一次【危险格】判定：
+         若整段末尾是「路」，也不要把它覆盖成 checked:false / rate 0，
+         否则真机报告又会读成「恒 false、概率 0」（0.15 的老症状）。 */
+      if (rec.checked || !L.lastEncounter) L.lastEncounter = rec;
+      L.encounterLog.push(rec);
+      if (L.encounterLog.length > 24) L.encounterLog.shift();
+      traceLocal(L.moveTrace, { type: 'encounter_roll', hit: rec.hit,
+                                tier: rec.tier, checked: rec.checked, tile: g }, 40);
+      if (rec.hit) { hitRec = rec; break; }   /* 命中即停 */
+    }
+    return hitRec;
+  }
+
+  /* ================= offline-0.16 · C1：移动落定后增量刷新地图 ================= */
+  function refreshMaps() {
+    try { if (typeof window.QM_MM_REFRESH === 'function') window.QM_MM_REFRESH(true); }
+    catch (e) { }
+  }
+
+  /* ================= offline-0.16 · B5：本地榜挂到 openBounty 钩子 ================= */
+  function syncBoardOverride() {
+    try {
+      window.QM3L_BOARD_OVERRIDE = boardFrame();
+      var st = S.state, pl = st && st.player;
+      if (!pl) return;
+      pl.tasks = Array.isArray(pl.tasks) ? pl.tasks : [];
+      if (pl.task) {
+        var found = false, tid = pl.task.id;
+        for (var i = 0; i < pl.tasks.length; i++) {
+          if (pl.tasks[i] && pl.tasks[i].id === tid) { pl.tasks[i] = pl.task; found = true; break; }
+        }
+        if (!found) pl.tasks.push(pl.task);
+      } else {
+        pl.tasks = pl.tasks.filter(function (t) { return t && !t.done; });
+      }
+      if (pl.tasks.length > MAX_TASKS) pl.tasks.length = MAX_TASKS;
+    } catch (e) { }
+  }
+  function expireTasks(days) {
+    var st = S.state, pl = st && st.player, L = localState();
+    if (!pl || !Array.isArray(pl.tasks) || !days) return;
+    var expired = [];
+    pl.tasks = pl.tasks.filter(function (t) {
+      if (!t || t.done) return true;
+      t.remain = (+t.remain || 5) - days;
+      if (t.remain > 0) return true;
+      expired.push(t.name || t.id || '委托');
+      return false;
+    });
+    if (pl.task && (pl.task.remain <= 0 || expired.indexOf(pl.task.name) >= 0)) pl.task = null;
+    if (expired.length) {
+      L.taskExpired = (L.taskExpired || []).concat(expired).slice(-20);
+      toastLocal('委托超时失效：' + expired.join('、'));
+    }
+  }
+
+  /* ================= offline-0.16 · B4：本地合练（玉盘）闭环 =================
+     修复前 gu_craft 落到 LOCAL.handle 的 default:false → 真空转：
+     投入材料既没扣、也没产出。这里校验 → 扣除 → 同源配方判定 →
+     grantLocal 写回背包与存档（含去重）→ 明确结果，失败也不静默。 */
+  function localGuCraft(o) {
+    var st = S.state, pl = st && st.player, E = window.ENGINE, L = localState();
+    if (!pl) return true;
+    var its = (o && o.items) || [];
+    if (!its.length) {
+      localModal('合 炼', '<div class="kv">玉盘是空的，请先投入材料或蛊虫。</div>' +
+        '<div style="margin-top:8px"><button class="mini" data-lclose>知道了</button></div>', bindClose);
+      return true;
+    }
+    function own(n) {
+      var v = Number((pl.inventory || {})[n] || 0);
+      (pl.bag || []).forEach(function (x) { if (x === n) v++; });
+      for (var k in (pl.guStock || {})) if (k === n) v += Number(pl.guStock[k] || 0);
+      return v;
+    }
+    var need = {}, nm;
+    its.forEach(function (x) {
+      var n = x.名称 || x.name || x.n, q = Math.max(1, Number(x.数量 || x.qty || x.q || 1));
+      if (n) need[n] = (need[n] || 0) + q;
+    });
+    var miss = [];
+    for (nm in need) if (own(nm) < need[nm])
+      miss.push(nm + '（需 ' + need[nm] + '，有 ' + own(nm) + '）');
+    if (miss.length) {
+      localModal('合 炼 · 材料不足',
+        '<div class="kv" style="font-size:11px;line-height:1.9">投入不足，未扣除任何材料、未产出：<br>' +
+        escLocal(miss.join('；')) + '</div>' +
+        '<div style="margin-top:8px"><button class="mini" data-lclose>知道了</button></div>', bindClose);
+      return true;
+    }
+    for (nm in need) {
+      var q = need[nm];
+      var fromInv = Math.min(q, Number((pl.inventory || {})[nm] || 0));
+      if (fromInv > 0) { pl.inventory[nm] = Number(pl.inventory[nm]) - fromInv; q -= fromInv; }
+      if (q > 0 && pl.guStock && Number(pl.guStock[nm] || 0) > 0) {
+        var g = Math.min(q, Number(pl.guStock[nm])); pl.guStock[nm] -= g; q -= g;
+      }
+      if (q > 0 && Array.isArray(pl.bag)) {
+        for (var bi = pl.bag.length - 1; bi >= 0 && q > 0; bi--)
+          if (pl.bag[bi] === nm) { pl.bag.splice(bi, 1); q--; }
+      }
+    }
+    /* 同源配方：REFINE_RECIPES + refineRoll（engine.js 已导出，不补概率表） */
+    var rid = o && o.recipe_id,
+        rec = (E && E.REFINE_RECIPES && rid) ? E.REFINE_RECIPES[rid] : null;
+    var roll = (rec && E.refineRoll)
+      ? E.refineRoll(rec, Math.random, 0)
+      : { success: Math.random() < 0.85, rate: 0.85 };
+    var outName = rec ? (rec.输出 || rec.输出蛊虫 || null) : null;
+    if (!outName) {
+      var pool = [];
+      if (E && E.GU_BATTLE && E.GU_BATTLE.gu) {
+        for (var gn in E.GU_BATTLE.gu)
+          if (Number(E.GU_BATTLE.gu[gn].转数 || 1) === 1) pool.push(gn);
+      }
+      outName = pool.length ? pool[Math.floor(Math.random() * pool.length)] : '月光蛊';
+    }
+    var key = 'craft:' + Date.now() + ':' + Math.random().toString(36).slice(2, 6);
+    var grant = roll.success ? grantLocal({ 蛊虫: outName }, 'craft', key) : null;
+    L.craftLog = L.craftLog || [];
+    L.craftLog.push({ ts: Date.now(), inputs: need, recipe: rid || '自由合炼',
+                      success: !!roll.success, rate: roll.rate,
+                      output: roll.success ? outName : null });
+    if (L.craftLog.length > 20) L.craftLog.shift();
+    saveState(); renderFrame(0);
+    localModal('合 炼 · 结 算',
+      '<div class="kv" style="font-size:11px;line-height:1.9">' +
+      (rec ? '配方 <b>' + escLocal(rec.配方名 || rid) + '</b>' : '自由合炼 · 自创蛊通道') +
+      '<br>成功率 ' + (Number(roll.rate || 0) * 100).toFixed(0) + '%<br>' +
+      '投入已扣除：' + escLocal(Object.keys(need).map(function (x) {
+        return x + '×' + need[x]; }).join('、')) + '<br>' +
+      (roll.success
+        ? '产出 <b>' + escLocal(outName) + '</b> 已入背包（' +
+          escLocal(((grant && grant.added) || []).join('、') || outName) + '）'
+        : '合炼失败：投入材料已消耗，未产出（同源 T03 后果，材料不返还）') +
+      '<br>结果已写入本机存档。</div>' +
+      '<div style="margin-top:8px"><button class="mini" data-lclose>知道了</button></div>', bindClose);
     return true;
   }
 
@@ -1919,7 +2203,7 @@
         case 'npc_interact':      return localNpc(o);
         case 'bounty_open':       return localBountyOpen();
         case 'accept_task':       return localAcceptTask(o.task_id);
-        case 'submit_task':       return localSubmitTask();
+        case 'submit_task':       return localSubmitTask(o.task_id);
         case 'battle_start':
         case 'task_event_start':
         case 'hidden_task':       startLocalBattle(ty, o.kind); return true;
@@ -1930,6 +2214,9 @@
         case 'kai_leave':         return localKaiLeave(true);
         case 'kaiqiao_hold':      return o.on === false ? true : localKaiStep();
         case 'kaiqiao_pick':      return localKaiPick(+o.index || 0);
+        /* offline-0.16 / B4：玉盘合炼投料此前落到 default:false 静默空转 */
+        case 'gu_craft':          return localGuCraft(o);
+        case 'refine_start':      return localGuCraft({ items: [], recipe_id: o.id });
         case 'gu_refine':         /* 本地炼化 stub：容器常驻隐藏，不弹假进度条 */
         case 'redeem_merit':
         case 'inn_news':
@@ -2036,8 +2323,11 @@
           var canKai = !LK.kaiDone && /一转|初窍/.test(String(S.state.player.realm || ''));
           kb.classList.toggle('on', !!canKai);
           kb.textContent = canKai ? '开 窍 大 典 · 可 触 发' : '开 窍 大 典';
+          /* offline-0.16 / A2：返回提示说的「玩家面板再触发」必须真能触发 */
+          kb.onclick = function () { api.intent({ type: 'kai_open' }); };
         }
       } catch (e) { }
+      try { startBarObserver(); } catch (e) { }
       renderFrame(0);
       saveState();
       /* offline-0.15 · 第 3 项选方案 ①：对齐联机版「首次进入自动触发」。
@@ -2130,23 +2420,39 @@
                     var doneN = 0;
                      LOCAL_BOARD.forEach(function (x) { if (LC.completed[x.id]) doneN++; });
                      var PL = (S.state && S.state.player) || {};
+                     var rolls = LC.encounterLog || [];
+                     var ck = 0, ht = 0, bs = 0;
+                     rolls.forEach(function (x) {
+                       if (x.checked) ck++;
+                       if (x.hit) { ht++; if (x.tier === 'boss') bs++; }
+                     });
                      return { boardTotal: LOCAL_BOARD.length,
-                              boardAvailable: LOCAL_BOARD.length - doneN,
-                              boardCompleted: doneN,
-                              maxTasks: MAX_TASKS,
-                              tasksCount: Array.isArray(PL.tasks) ? PL.tasks.length : 0,
-                              giftPoolCount: giftPoolLocal().length,
-     grantLogCount: Object.keys((localState().grantLog || {})).length,
-     lastEncounter: localState().lastEncounter || null,
-     codexFullCount: codexFrame({ kind: '蛊虫' }).total,
-                              specialTiles: specialTilesLocal(),
-                             completed: Object.keys(LC.completed).length,
-                             taskId: PT ? PT.id : null, taskDone: PT ? !!PT.done : false,
-                             kaiDone: LC.kaiDone, battle: !!LC.battle,
-                             battlePhase: LC.battlePhase, battleRounds: LC.battleRounds,
-                             frameSummaryCount: LC.frameSummary.length,
-                             moveTrace: LC.moveTrace.length, intentTrace: LC.intentTrace.length };
-                  } catch (e) { return { error: String(e) }; }
+                               boardAvailable: LOCAL_BOARD.length - doneN,
+                               boardCompleted: doneN,
+                               maxTasks: MAX_TASKS,
+                               tasksCount: Array.isArray(PL.tasks) ? PL.tasks.length : 0,
+                               boardOverrideItems: (window.QM3L_BOARD_OVERRIDE &&
+                                 window.QM3L_BOARD_OVERRIDE.items || []).length,
+                               giftPoolCount: giftPoolLocal().length,
+      grantLogCount: Object.keys((LC.grantLog || {})).length,
+      lastEncounter: LC.lastEncounter || null,
+      encounterRolls: rolls.slice(-12),
+      encounterStats: { rolls: rolls.length, checked: ck, hit: ht, boss: bs },
+      craftCount: (LC.craftLog || []).length,
+      codexFullCount: codexFrame({ kind: '蛊虫' }).total,
+      kaiProgress: { round: LC.kai.round, step: LC.kai.step,
+                      totalStep: LC.kai.totalStep || 0, done: !!LC.kai.done,
+                      picked: LC.kai.picked, kaiDone: !!LC.kaiDone,
+                      grade: (PL.kai && PL.kai.grade) || null,
+                      seaRatio: PL.seaRatio, results: LC.kai.results },
+                               specialTiles: specialTilesLocal(),
+                              completed: Object.keys(LC.completed).length,
+                              taskId: PT ? PT.id : null, taskDone: PT ? !!PT.done : false,
+                              kaiDone: LC.kaiDone, battle: !!LC.battle,
+                              battlePhase: LC.battlePhase, battleRounds: LC.battleRounds,
+                              frameSummaryCount: LC.frameSummary.length,
+                              moveTrace: LC.moveTrace.length, intentTrace: LC.intentTrace.length };
+} catch (e) { return { error: String(e) }; }
                 })(),
                 /* offline-0.6：同一份字段契约（战斗帧 / 基准 / 当前值 / 结算） */
                 fieldContract: FIELD_CONTRACT,
@@ -2307,7 +2613,7 @@
 
     /* 双保险：即使 <style id="qmBarCss"> 被某次 golden 对齐再次带走，
        position:fixed + 顶层 z-index 也不会让面板退回文档流被容器裁切。 */
-    var bar = el('div', 'position:fixed;z-index:2147483000;box-sizing:border-box;max-width:92vw');
+    var bar = el('div', 'position:fixed;z-index:120;box-sizing:border-box;max-width:92vw');
     bar.id = 'qmOfflineBar';
 
     /* --- 标题栏（拖拽把手） --- */

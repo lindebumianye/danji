@@ -569,7 +569,8 @@ input:focus{border-color:var(--gold)}
 #tilebar{position:fixed;left:0;right:0;bottom:0;z-index:20;background:#161b1e;border-top:1px solid var(--gold);padding:7px 16px;display:grid;grid-template-columns:190px 1fr 120px;gap:12px;align-items:center}
 .tbrow{display:flex;gap:5px;align-items:center;flex-wrap:wrap;min-height:26px}.lb{font-size:10px;color:var(--dim)}
 .qiao{width:96px;height:96px;border-radius:50%;border:2px solid var(--gold);position:relative;overflow:hidden;background:#0d1214;margin:5px auto}
-.qiao-sea{position:absolute;left:0;bottom:0;width:100%;background:linear-gradient(180deg,#5aa877,#2a6143)}
+.qiao-sea{position:absolute;left:0;bottom:0;width:100%;background:linear-gradient(180deg,#5aa877,#2a6143);
+  transition:height .35s ease}
 .qiao-wave{position:absolute;top:-7px;left:-25%;width:150%;height:14px;background:radial-gradient(ellipse 22px 8px at 22px 7px,#86d3a2 60%,transparent 62%) repeat-x;background-size:44px 14px;animation:w 2.4s linear infinite}
 @keyframes w{from{transform:translateX(0)}to{transform:translateX(-44px)}}
 .qiao-text{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--gold);letter-spacing:4px;font-size:13px;z-index:2}
@@ -4145,7 +4146,7 @@ body.qm-battle #qm010Ver,body.qm-battle #qm010HotBtn{display:none}
   </div>
   <h2>开 窍 大 典 <span id="kaiRound" class="tag"></span></h2>
   <div class="kv">按住每 0.2 秒一步（本地推进）；松手只暂停。<b>暗河 / 月兰花海保留</b>，画面为<b>光点向前前进</b>，前方扇形是<b>视线范围</b>、<b>视线之外变暗</b>；<b>细微光点从各处飞向大光点</b>。三次走完<b>只能选一个天赋，不可重刷</b>。</div>
-  <button class="btn" id="hold" style="margin:10px 0">开 始 前 进（按住）</button>
+  <button class="btn" id="hold" style="margin:10px 0">长 按 前 进（每 0.2 秒一步 · 松手暂停）</button>
   <div class="kv" id="kaiStat"></div>
   <div class="results" id="kaiResults"></div>
   <div class="note">1–10 必成 · 11–20 步 95% · 21–50 步每步 −1% · 分段元海 · 50 步封顶甲等九成九。</div>
@@ -4170,6 +4171,7 @@ body.qm-battle #qm010Ver,body.qm-battle #qm010HotBtn{display:none}
       <div style="margin-top:8px">
         <button class="mini" id="btnBag">背包</button><button class="mini" id="btnCodex">图鉴</button>
         <button class="mini" id="btnStone">使用元石</button><button class="mini" id="btnLevel">手动进阶</button><button class="mini" id="btnFriends2w">好友 / 私聊</button>
+        <button class="mini" id="btnKaiLocal">开 窍 大 典</button>
         <button class="mini" id="u2Stall">摆 摊</button>
       </div>
     </div>
@@ -4341,6 +4343,25 @@ if(m.type==='error') return toast(m.msg,true);
    改由 QM_OFFLINE.start() 本地启动 + emitFrame() 喂帧。 */
 ;
 
+/* offline-0.16 / C2：元海是「空窍里真元占比」，不是液面高度。
+   .qiao 是圆形容器，直接把 height 设成 seaRatio*100% 时，底部弓形的
+   实际面积远小于占比（12% 高只有约 3% 面积），真机上就成了「一小弯」。
+   按圆形弓形面积公式反解液面高度：
+     f(h) = [acos(t) - t*sqrt(1-t^2)] / pi,  t = 1 - 2h
+   二分求 f(h)=p，让绿色面积真的等于 p。口径仍取 v0.1.8 同源
+   ENGINE.seaOf(开窍步数) → player.seaRatio。 */
+function qmSeaFillHeight(p){
+  p=Math.max(0,Math.min(1,Number(p)||0));
+  if(p<=0)return '0%'; if(p>=1)return '100%';
+  var lo=0,hi=1,h,frac,tt;
+  for(var i=0;i<28;i++){
+    h=(lo+hi)/2;
+    tt=Math.max(-1,Math.min(1,1-2*h));
+    frac=(Math.acos(tt)-tt*Math.sqrt(Math.max(0,1-tt*tt)))/Math.PI;
+    if(frac<p)lo=h;else hi=h;
+  }
+  return (((lo+hi)/2)*100).toFixed(2)+'%';
+}
 function render(){
   if(!me)return;
   const w=me.phase==='world';
@@ -4370,8 +4391,9 @@ function render(){
     `真元 <b>${me.zhenyuan}/${me.zhenyuanMax}</b> · 空窍 ${me.qiaoCap}<br>`+
     `元石 <b>${me.stones}</b>　本寨功绩 <b>${me.merit}</b>　当前寨功绩 <b>${world?world.currentMerit??me.merit:me.merit}</b><br>`+
     `蛊虫袋 <b>${me.bag.length}</b> · 图鉴 <b>${me.codexSeen.length}</b> · 剩余寿元 <b>${me.leftYears}</b> 年<br>`;
-  $('#qiaoSea').style.height=(me.seaRatio*100).toFixed(2)+'%';
-  $('#qiaoCap').textContent='元海 '+(me.seaRatio*100).toFixed(1)+'%';
+$('#qiaoSea').style.height=qmSeaFillHeight(me.seaRatio);
+$('#qiaoCap').textContent='元海 '+(me.seaRatio*100).toFixed(1)+'%'+
+  (me.kai&&me.kai.grade?(' · 天赋 '+me.kai.grade+' · '+(me.kai.steps||0)+' 步'):'');
   const bl=$('#btnLevel');if(bl){bl.disabled=!me.canLevel;
     bl.textContent=me.canLevel?'进阶（经验已满）':'手动进阶（经验未满）';}
   renderMap(); renderTilebar(); if(me.spar) renderSpar(); else renderFight(); renderBattleStage();
@@ -4400,8 +4422,29 @@ function renderKai(){
   $('#hold').disabled=k.done;
 }
 const hold=$('#hold');
-hold.addEventListener('pointerdown',e=>{e.preventDefault();send({type:'kaiqiao_hold',on:true});hold.classList.add('on');const ks=$('#kaiScroll');if(ks)ks.classList.add('moving');});
-['pointerup','pointerleave','pointercancel'].forEach(x=>hold.addEventListener(x,e=>{e.preventDefault();send({type:'kaiqiao_hold',on:false});hold.classList.remove('on');const ks=$('#kaiScroll');if(ks)ks.classList.remove('moving');}));
+/* offline-0.16 / B3：长按连续推进（0.2s/步），松手只暂停。
+   修复前 pointerdown 只发一次 kaiqiao_hold，说明写着「按住每 0.2 秒一步」
+   但实为单击一步。首步由 pointerdown 立即发，之后每 200ms 补一步。 */
+var KAI_HOLD_IV=null;
+function kaiHoldStop(){
+  if(KAI_HOLD_IV){clearInterval(KAI_HOLD_IV);KAI_HOLD_IV=null;}
+  if(hold){hold.classList.remove('on');}
+  const ks2=$('#kaiScroll');if(ks2)ks2.classList.remove('moving');
+}
+hold.addEventListener('pointerdown',e=>{
+  e.preventDefault();
+  send({type:'kaiqiao_hold',on:true});
+  hold.classList.add('on');
+  const ks=$('#kaiScroll');if(ks)ks.classList.add('moving');
+  if(KAI_HOLD_IV)clearInterval(KAI_HOLD_IV);
+  KAI_HOLD_IV=setInterval(function(){
+    send({type:'kaiqiao_hold',on:true});
+  },200);
+});
+['pointerup','pointerleave','pointercancel','blur'].forEach(x=>
+  hold.addEventListener(x,e=>{if(e&&e.preventDefault)e.preventDefault();kaiHoldStop();}));
+window.addEventListener('pointerup',kaiHoldStop);
+window.addEventListener('blur',kaiHoldStop);
 
 function renderMap(){
   // 阶段1：恒以玩家所在地块为中心的视口切片，网格坐标是全局坐标
@@ -4716,6 +4759,8 @@ function kaiFrame(now){
 requestAnimationFrame(kaiFrame);
 $('#qiaoBtn').onclick=()=>renderQiaoPanel();
 $('#btnLevel').onclick=()=>send({type:'level_up'});
+/* offline-0.16 / A2：开窍手动重进入口回到人物面板（诊断 btnKaiLocal 不再 exists:false） */
+try{var _kaiBtn=$('#btnKaiLocal');if(_kaiBtn)_kaiBtn.onclick=()=>send({type:'kai_open'});}catch(e){}
 
 // ---- 第十四轮：点其他玩家先进人物面板，再选发起交易 / 发起切磋 ----
 function showPlayerPanel(m){
@@ -5223,9 +5268,19 @@ function mmEnsureBase(W,H,rows,cols){
     const b=document.createElement('canvas');b.width=W;b.height=H;
     const bg=b.getContext('2d');if(!bg)return;
     const cw=W/cols,ch=H/rows;
-    for(let r=0;r<rows;r++)for(let cc=0;cc<cols;cc++){
-      bg.fillStyle=mmColor(E.tileWorld(r,cc),mmExplored(r,cc));
-      bg.fillRect(cc*cw,r*ch,Math.ceil(cw)+0.5,Math.ceil(ch)+0.5);
+    /* offline-0.16 / C1：修复前把 300×400=120000 格逐格 fillRect 烘进底图，
+       首屏/重建都要十几万次绘制，真机表现为「小地图加载明显偏慢」。
+       未探索格是统一底色，一次 fillRect 铺完；只遍历已探索位画彩色格，
+       绘制次数从 O(全图) 降到 O(已探索)，且不改迷雾口径。 */
+    bg.fillStyle=mmColor('',false);bg.fillRect(0,0,W,H);
+    for(let w=0;w<arr.length;w++){
+      const x=(arr[w]||0)>>>0;if(!x)continue;
+      for(let bb=0;bb<32;bb++)if(x&(1<<bb)){
+        const i=w*32+bb,r=Math.floor(i/cols),cc=i%cols;
+        if(r>=rows||cc>=cols)continue;
+        bg.fillStyle=mmColor(E.tileWorld(r,cc),true);
+        bg.fillRect(cc*cw,r*ch,Math.ceil(cw)+0.5,Math.ceil(ch)+0.5);
+      }
     }
     c.base=b;c.w=W;c.h=H;c.rows=rows;c.cols=cols;c.explored=arr.slice();return;
   }
@@ -5243,6 +5298,20 @@ function mmEnsureBase(W,H,rows,cols){
   }
   c.explored=arr.slice();
 }
+/* offline-0.16 / C1：移动落定后由 offline-shim 调用。
+   强制底图重建（已走上面的快速路径）+ 小地图光点重绘；
+   全图开着时同步 mmCenter() 让视野跟随人物坐标，drawBig() 补上新探索区域。
+   不常驻定时器、不逐帧重画，只在一次移动落定 / 快照刷新时触发。 */
+window.QM_MM_REFRESH=function(follow){
+  try{
+    MM_CACHE.base=null;
+    if(typeof drawMini==='function')drawMini();
+    if(MM.big&&typeof drawBig==='function'){
+      if(follow&&typeof mmCenter==='function')mmCenter();
+      drawBig();
+    }
+  }catch(e){}
+};
 function mmExplored(r,c){
   const a=(me&&me.explored)||[]; if(!a.length)return false;
   const cols=mmCols(),i=r*cols+c,w=i>>>5,b=i&31;
@@ -8527,15 +8596,16 @@ html body.qm-battle #btStage .bt-zlabel{
      被主界面容器裁切、层级被盖住（真机截图红框即此现象）。此处逐字恢复 0.8 版。 -->
 <style id="qmBarCss">
 /* ===== 公测反馈面板：默认收缩成小胶囊，可展开、可拖动、位置记忆 ===== */
-#qmOfflineBar{position:fixed;right:8px;bottom:52px;z-index:2147483000;
+#qmOfflineBar{position:fixed;right:8px;bottom:52px;z-index:120;
   width:min(330px,92vw);max-height:72vh;display:flex;flex-direction:column;
-  background:rgba(10,18,22,.94);border:1px solid #2f4a55;border-radius:9px;
+  background:#0a1216;border:1px solid #2f4a55;border-radius:9px;
   color:#dce8ee;font:12px/1.5 system-ui,sans-serif;
-  box-shadow:0 4px 18px rgba(0,0,0,.45);overflow:hidden}
+  box-shadow:0 4px 18px rgba(0,0,0,.45);overflow:hidden;
+  isolation:isolate;transform:translateZ(0);-webkit-transform:translateZ(0)}
 #qmOfflineBar.qm-bar-folded{width:auto;min-width:104px;max-height:none}
 #qmOfflineBar.qm-bar-folded .qm-bar-body{display:none !important}
 .qm-bar-head{display:flex;align-items:center;gap:6px;flex:0 0 auto;
-  padding:6px 8px;background:rgba(20,34,42,.96);border-bottom:1px solid #2f4a55;
+  padding:6px 8px;background:#14222a;border-bottom:1px solid #2f4a55;
   cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 #qmOfflineBar.qm-bar-folded .qm-bar-head{border-bottom:0}
 .qm-bar-head.qm-dragging{cursor:grabbing}
@@ -8555,6 +8625,13 @@ html body.qm-battle #btStage .bt-zlabel{
   #qmOfflineBar{bottom:56px}
   #qmOfflineBar:not(.qm-bar-folded){max-height:64vh}
 }
+/* ===== offline-0.16 / A1：全屏或模态流程时浮层自动让位 =====
+   0.15 把 z-index 设成 2147483000，压过了 #modal(13000) / #bigMap(500)
+   / #fightCard(600)，所以开窍页、返回提示、悬赏榜都被折叠条压住一角。
+   现在 z-index=120（仍高于主界面 #tilebar 20，保持「置顶」），模态层
+   天然高于它；同时在 body 上挂 qm-bar-suppressed 把整个浮层收起，
+   关闭后原位恢复，折叠/拖动/位置记忆都不受影响。 */
+body.qm-bar-suppressed #qmOfflineBar{display:none !important}
 </style>
 
 <style id="qmAnimCss">
