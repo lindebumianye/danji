@@ -49,6 +49,22 @@ jobs:
           fi
           python3 tools/verify_gu_art.py
 
+      - name: 注入固定签名（debug / release 共用同一 keystore）
+        if: ${{ env.KS_B64 != '' }}
+        env:
+          KS_B64: ${{ env.KS_B64 }}
+          KS_PASS: ${{ env.KS_PASS }}
+          KEY_ALIAS: ${{ env.KEY_ALIAS }}
+          KEY_PASS: ${{ env.KEY_PASS }}
+        run: |
+          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/qm-fixed.jks"
+          {
+            echo "QM_SIGNING_STORE_FILE=$RUNNER_TEMP/qm-fixed.jks"
+            echo "QM_SIGNING_STORE_PASSWORD=$KS_PASS"
+            echo "QM_SIGNING_KEY_ALIAS=$KEY_ALIAS"
+            echo "QM_SIGNING_KEY_PASSWORD=$KEY_PASS"
+          } >> "$GITHUB_ENV"
+
       - name: 构建 debug APK（默认产物，可直接安装 / 分发公测）
         run: |
           chmod +x ./gradlew
@@ -88,6 +104,15 @@ jobs:
         run: |
           ls -lh app/build/outputs/apk/*/*.apk
           sha256sum app/build/outputs/apk/*/*.apk
+
+      - name: 打印 APK 签名证书指纹（两次出包应一致）
+        if: ${{ env.KS_B64 != '' }}
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          AS=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner -type f 2>/dev/null | sort | tail -1)
+          if [ -n "$AS" ] && [ -f "$APK" ]; then
+            "$AS" verify --print-certs "$APK" 2>/dev/null | grep -i "SHA-256" | head -4 || true
+          fi
 
       - name: 上传 APK 产物
         uses: actions/upload-artifact@v4

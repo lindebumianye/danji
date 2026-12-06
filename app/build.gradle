@@ -5,8 +5,8 @@ plugins {
 // 纯离线单机公测包：没有任何服务器地址、凭证、签名指纹、邀请码的注入。
 // 签名只在 GitHub Actions 通过环境变量注入 Secrets 时生效；
 // 本机 AS 构建不读任何 keystore 文件，也不覆盖既有 .jks / 后台签名 MD5。
-def appVersionName = (project.findProperty('QM_APP_VERSION_NAME') ?: 'offline-0.11').toString().trim()
-def appVersionCode = (project.findProperty('QM_APP_VERSION_CODE') ?: '24').toString().trim().toInteger()
+def appVersionName = (project.findProperty('QM_APP_VERSION_NAME') ?: 'offline-0.17').toString().trim()
+def appVersionCode = (project.findProperty('QM_APP_VERSION_CODE') ?: '25').toString().trim().toInteger()
 
 def ciStoreFile = System.getenv('QM_SIGNING_STORE_FILE')
 def ciStorePassword = System.getenv('QM_SIGNING_STORE_PASSWORD')
@@ -37,7 +37,10 @@ android {
     signingConfigs {
         // 条件创建：无需签名时本机 / CI 都不会去读 keystore
         if (hasCiSigning) {
-            release {
+            // offline-0.17 / R5：debug 与 release 共用同一份固定 keystore。
+            // 修复前 assembleDebug 在全新 runner 上用各自生成的 ~/.android/debug.keystore，
+            // 于是「同一包名、同一应用名，两次出包签名不同 → 覆盖安装必须卸旧包 → 存档丢失」。
+            fixed {
                 storeFile file(ciStoreFile)
                 storePassword ciStorePassword
                 keyAlias ciKeyAlias
@@ -48,12 +51,12 @@ android {
 
     buildTypes {
         debug {
-            // Android 默认 androiddebugkey 签名，可直接安装，包名与 release 一致
+            // Secrets 注入时用固定签名（可覆盖安装、不丢档）；未注入时仍走默认 debug 签名，CI 不挂
+            if (hasCiSigning) signingConfig signingConfigs.fixed
         }
         release {
             minifyEnabled false
-            // 仅 CI 注入 Secrets 时产出已签名 release APK；否则 assembleRelease 不产出安装包
-            if (hasCiSigning) signingConfig signingConfigs.release
+            if (hasCiSigning) signingConfig signingConfigs.fixed
         }
     }
 

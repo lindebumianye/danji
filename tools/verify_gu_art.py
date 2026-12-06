@@ -136,8 +136,8 @@ ck("反馈面板默认收缩 / 可拖动 / 位置记忆",
    all(k in shim for k in ("qm-bar-folded", "qm-bar-head", "pointerdown", "bar_pos", "applyFold")))
 ck_legacy("工具条 CSS 已注入", '<style id="qmBarCss">' in h)
 ck("版本标识由 gradle.properties 单一真源驱动（跟随联机 main 进度号）",
-   "QM_APP_VERSION_NAME=offline-0.11" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
-   "QM_APP_VERSION_CODE=24" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
+   "QM_APP_VERSION_NAME=offline-0.17" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
+   "QM_APP_VERSION_CODE=25" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
    "QM_APP_VERSION_NAME=offline-0.6" not in (ROOT / "gradle.properties").read_text(encoding="utf-8"))
 wf_file = ROOT / ".github/workflows/offline-apk.yml"
 ck("CI 仍执行仓库自检（零联网终验未改）",
@@ -542,16 +542,16 @@ print("=== 5) v0.1.8 整包落地：版本 / 名称 / 图标 / 一键叠加 ==="
 gp = (ROOT / "gradle.properties").read_text(encoding="utf-8")
 bg = BUILD_GRADLE.read_text(encoding="utf-8")
 strings = (ROOT / "app/src/main/res/values/strings.xml").read_text(encoding="utf-8")
-ck("versionName 从 offline-0.6 提到本次进度号 offline-0.11",
-   "QM_APP_VERSION_NAME=offline-0.11" in gp and "QM_APP_VERSION_CODE=24" in gp and
+ck("versionName 从 offline-0.6 提到本次进度号 offline-0.17",
+   "QM_APP_VERSION_NAME=offline-0.17" in gp and "QM_APP_VERSION_CODE=25" in gp and
    "offline-0.6 = 原战斗面板" not in gp)
 ck("build.gradle 两处 fallback 同步，系统应用信息页不再显示旧号",
-   "?: 'offline-0.11'" in bg and "?: '24'" in bg and
+   "?: 'offline-0.17'" in bg and "?: '25'" in bg and
    "?: 'offline-0.6'" not in bg and "?: '23'" not in bg)
 ck("应用信息页 / 字段契约 / Bug 报告版本号动态读 QMApp.getVersionName",
    "function appVersionLocal()" in shim and "getVersionName()" in shim and
    "edition: appVersionLocal()" in shim and "version: appVersionLocal()" in shim and
-   "return 'offline-0.11'" in shim and
+   "return 'offline-0.17'" in shim and
    "version: 'offline-0.6'" not in shim and "单机公测包 offline-0.5" not in shim)
 ck("桌面名精确保留「蛊仙传·单机公测」，不带 TapTap 测试版",
    '<string name="app_name">蛊仙传·单机公测</string>' in strings and

@@ -44,7 +44,7 @@
         if (v) return String(v);
       }
     } catch (e) { }
-    return 'offline-0.11';
+    return 'offline-0.17';
   }
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
@@ -77,10 +77,24 @@
     renderFrameCount: 0,
     lastFrameTs: 0,
     lastFrameType: '',
+    /* offline-0.17：脱敏帧样本通道（用户第 4 轮「顺带」）。
+       此前 frame() 只在注释里出现、emitFrame 从未调用，所以报告恒
+       renderFrameCount 0 / lastFrameTs 0。现在每帧记一条仅含
+       type / ts / phase / tile 的样本，不含账号、IP、昵称、存档正文。 */
+    frameSamples: [],
     frame: function (m) {
       D.renderFrameCount++;
       D.lastFrameTs = Date.now();
       D.lastFrameType = (m && m.type) || '';
+      try {
+        var st = S.state, pl = st && st.player, ti = st && st.tile;
+        D.frameSamples.push({
+          seq: D.renderFrameCount, type: D.lastFrameType, ts: D.lastFrameTs,
+          phase: (pl && pl.phase) || '', tile: (ti && ti.name) || '',
+          r: ti ? ti.r : null, c: ti ? ti.c : null
+        });
+        if (D.frameSamples.length > 12) D.frameSamples.shift();
+      } catch (e) { }
     },
     containers: function () {
       var ids = ['login','world','kai','mapGrid','panel','tilebar','miniWrap',
@@ -404,6 +418,7 @@
     };
   }
   function emitFrame(frame, retry) {
+    try { if (window.QM_DIAG && window.QM_DIAG.frame) window.QM_DIAG.frame(frame); } catch (e) { }
     if (typeof window.QM_RENDER_FRAME === 'function') {
       try { window.QM_RENDER_FRAME(frame); } catch (e) {
         try { console.warn('[offline] 渲染帧失败：' + e); } catch (x) { }
@@ -1101,6 +1116,14 @@
         out['99,87'] = out['99,87'] || EW.tileName(99, 87) || null;
         out['100,87'] = out['100,87'] || EW.tileName(100, 87) || null;
       }
+      /* offline-0.17：golden WORLD 没有 SPECIAL_TILES 表，tileName 对这两个
+         坐标也返回空，所以旧实现永远 {"99,87":null,"100,87":null}。
+         明账：这是「未生成」不是「未访问」。用同源 tileWorld() 兜底把实际
+         地形名显示出来，至少能区分「是普通地形」与「读取失败」。 */
+      if (typeof EW.tileWorld === 'function') {
+        if (!out['99,87']) out['99,87'] = EW.tileWorld(99, 87) || null;
+        if (!out['100,87']) out['100,87'] = EW.tileWorld(100, 87) || null;
+      }
     } catch (e) { }
     return out;
   }
@@ -1134,6 +1157,8 @@
     try {
       if (typeof window.modal !== 'function') return false;
       window.modal(title, html);
+      /* offline-0.17 / R1：不依赖 MutationObserver 的时序，开 modal 当场收起浮层。 */
+      try { syncBarSuppression(); } catch (e) { }
       var box = document.getElementById('mBody');
       if (box && binds) binds(box);
       return true;
@@ -1143,6 +1168,26 @@
     box.querySelectorAll(sel || '[data-lclose]').forEach(function (b) {
       b.onclick = function () { if (window.closeModal) window.closeModal(); };
     });
+  }
+  /* offline-0.17 / R1：包装全局 modal / closeModal，任何一处开关都同步
+     刷新浮层让位状态；原来只靠 body class 的 MutationObserver，真机上
+     偶发「modal 已开但浮层还在」的一帧。包装不改原函数返回值。 */
+  function installModalHooks() {
+    if (window.QM_MODAL_HOOKS) return;
+    window.QM_MODAL_HOOKS = true;
+    try {
+      var om = window.modal, oc = window.closeModal;
+      if (typeof om === 'function') window.modal = function () {
+        var r = om.apply(this, arguments);
+        try { syncBarSuppression(); } catch (e) { }
+        return r;
+      };
+      if (typeof oc === 'function') window.closeModal = function () {
+        var r = oc.apply(this, arguments);
+        try { syncBarSuppression(); } catch (e) { }
+        return r;
+      };
+    } catch (e) { }
   }
 
 
@@ -1853,8 +1898,27 @@
   function localKaiOpen() {
     var L = localState();
     if (L.kaiDone) {
-      localModal('开 窍 大 典', '<div class="kv">开窍大典礼成，天赋已定，不可重刷。</div>' +
+      /* offline-0.17 / R2：礼成后连开窍页都不进，强制回主界面并隐藏入口。 */
+      try { localKaiLeave(false); } catch (e) { }
+      try { syncKaiEntry(); } catch (e) { }
+      localModal('开 窍 大 典',
+        '<div class="kv">开窍大典礼成，天赋已定，不可重刷。<br>' +
+        '最终天赋 <b>' + escLocal((S.state.player.kai || {}).grade || '—') + '</b> · 元海 ' +
+        ((S.state.player.seaRatio || 0) * 100).toFixed(1) + '% · ' +
+        ((S.state.player.kai || {}).steps || 0) + ' 步。</div>' +
         '<div style="margin-top:8px"><button class="mini" data-lclose>关闭</button></div>', bindClose);
+      return true;
+    }
+    if (L.kai && L.kai.done && L.kai.picked < 0) {
+      try { sealKaiBest(); } catch (e) { }   /* 三次走完未点选：自动取最优 */
+      try { localKaiLeave(false); } catch (e) { }
+      try { syncKaiEntry(); } catch (e) { }
+      localModal('开 窍 大 典 · 礼 成',
+        '<div class="kv">三次走完未点选，已按同源规则自动采用强度最高的候选：<br>' +
+        '<b>' + escLocal((S.state.player.kai || {}).grade || '—') + '</b> · ' +
+        ((S.state.player.kai || {}).steps || 0) + ' 步 · 元海 ' +
+        ((S.state.player.seaRatio || 0) * 100).toFixed(1) + '%。<br>开窍不可重刷。</div>' +
+        '<div style="margin-top:8px"><button class="mini" data-lclose>返回青茅山</button></div>', bindClose);
       return true;
     }
     window.QM_LOCAL_KAI_ACTIVE = true;
@@ -1904,13 +1968,46 @@
     var lv = document.getElementById('kaiLeaveLocal');
     if (lv) lv.onclick = function () { window.QM_OFFLINE.intent({ type:'kai_leave' }); };
   }
+  /* offline-0.17 / R2：把三次结算「封盘」成最终天赋。
+     口径：三张卡是三次结算的候选，玩家可点任意一张（仍是「选一个」）；
+     若三次走完未点选就离开 / 重进 / 触发 kai_open，自动取 steps 最大
+     （品阶最高）的一条，绝不默认取第 0 条把「丁等」覆盖成「无资质」。
+     picked 语义：-1 = 未选；0..2 = 最终采用的结果索引；
+     pickedBy = 'user' | 'auto-best' | null。 */
+  function sealKaiBest() {
+    var L = localState(), k = L.kai, E = window.ENGINE;
+    if (!k || !k.done || k.picked >= 0 || !k.results || !k.results.length) return false;
+    var bi = 0;
+    for (var i = 1; i < k.results.length; i++)
+      if (Number(k.results[i].steps || 0) > Number(k.results[bi].steps || 0)) bi = i;
+    var r = k.results[bi];
+    k.picked = bi;
+    k.pickedBy = 'auto-best';
+    return applyKaiResult(bi, r, L);
+  }
+  function applyKaiResult(i, r, L) {
+    var st = S.state, pl = st && st.player, E = window.ENGINE;
+    if (!pl) return false;
+    var t = LOCAL_TALENTS[i % LOCAL_TALENTS.length];
+    var steps = Number(r.steps) || 0;
+    var sea = (E && typeof E.seaOf === 'function') ? E.seaOf(steps) : (Number(r.sea) || 0);
+    var grade = r.grade || r.name || (E && E.grade0 ? E.grade0(steps).name : '丁等');
+    pl.aptitude = grade;
+    pl.talentRate = t.rate;
+    pl.seaRatio = sea;
+    pl.kai = {
+      done: true, picked: i, pickedBy: (L.kai.pickedBy || 'user'),
+      grade: grade, steps: steps, sea: sea,
+      seaText: (E && typeof E.seaText === 'function') ? E.seaText(sea) : '',
+      results: L.kai.results.slice()
+    };
+    L.kaiDone = true;
+    saveState();
+    return true;
+  }
   function localKaiStep() {
     var L = localState(), k = L.kai, E = window.ENGINE;
     if (k.done) return true;
-    /* offline-0.16 / B2：改用同源 ENGINE.kaiStep —— 自带 probOf(n) 失败
-       概率（1–10 必成 / 11–20 95% / 21–50 每步 −1% ）与 capStep=50 封顶。
-       0.15 只是 k.step++ 并把本地造的 LOCAL_TALENTS 塞进 results，
-       既没有强度判定也没有品阶。 */
     var one = (E && typeof E.kaiStep === 'function')
       ? E.kaiStep({ step: k.step }, Math.random)
       : { step: k.step + 1, failed: false, capped: false };
@@ -1919,54 +2016,53 @@
     k.lastRoll = { step: k.step, totalStep: k.totalStep,
                    failed: !!one.failed, capped: !!one.capped };
     if (k.step >= 4 || one.capped) {
-      /* 同源天赋强度判定：grade0(累计步数) → 品阶；seaOf → 元海占比 */
       var se = (E && typeof E.kaiSettle === 'function')
         ? E.kaiSettle(k.totalStep, one.capped ? '封顶' : '结算')
         : { steps: k.totalStep, name: '丁等', sea: 0.12, reason: '本地兜底' };
       k.results.push({ name: se.name, grade: se.name, steps: se.steps,
                        sea: se.sea, reason: se.reason || '' });
       k.round++; k.step = 0;
-      if (k.round >= 3) k.done = true;   /* 仍是三次选一，不可重刷 */
+      if (k.round >= 3) k.done = true;
     }
     saveState(); renderLocalKai();
     return true;
   }
   function localKaiPick(i) {
-    var L = localState(), k = L.kai, st = S.state, E = window.ENGINE;
+    var L = localState(), k = L.kai;
     if (!k.done || k.picked >= 0) return true;
+    /* 兼容调用方不传 index（旧代码 +o.index || 0 会静默取第 0 条，
+       正是真机「丁等被无资质覆盖」的来源）：不传就按最优封盘。 */
+    if (i == null || i < 0 || i >= k.results.length) return sealKaiBest();
     var r = k.results[i] || k.results[0] ||
             { name: '丁等', grade: '丁等', steps: k.totalStep || 12, sea: 0.12 };
-    var t = LOCAL_TALENTS[i % LOCAL_TALENTS.length];   /* 日增率仍用本地表 */
     k.picked = i;
-    /* offline-0.16 / B2：品阶与元海按 v0.1.8 同源口径（开窍累计步数） */
-    st.player.aptitude = r.grade || r.name || '丁等';
-    st.player.talentRate = t.rate;
-    st.player.seaRatio = (E && typeof E.seaOf === 'function')
-      ? E.seaOf(Number(r.steps) || k.totalStep || 12)
-      : (Number(r.sea) || 0.12);
-    st.player.kai = { done: true, picked: i, grade: r.grade || r.name,
-                      steps: Number(r.steps) || k.totalStep || 0,
-                      sea: st.player.seaRatio, results: k.results.slice() };
-    /* 0.15：开窍礼盒与任选蛊走同一套入包链路，key 固定 → 只发一次 */
+    k.pickedBy = 'user';
+    applyKaiResult(i, r, L);
+    /* 礼盒仍走 0.15 已修好的同一入包链路，固定 key → 只发一次 */
     var _grant = grantLocal({
-      礼盒: st.player.giftItem || '开窍礼盒',
-      蛊虫: (st.player.giftPool && st.player.giftPool[0]) || '月光蛊'
+      礼盒: S.state.player.giftItem || '开窍礼盒',
+      蛊虫: (S.state.player.giftPool && S.state.player.giftPool[0]) || '月光蛊'
     }, 'kai', 'kai:once');
-    L.kaiDone = true;
-    saveState();     /* ← A2：0.15 在 grantLocal 之后才置 kaiDone，没再写盘 */
+    saveState();
     localKaiLeave(false);
+    var pk = S.state.player.kai;
     localModal('开 窍 大 典 · 礼 成', '<div class="kv" style="font-size:11px;line-height:1.9">' +
-      '天赋强度判定：<b>' + escLocal(st.player.kai.grade) + '</b>（' +
-      st.player.kai.steps + ' 步' +
-      (E && typeof E.seaText === 'function' ? ' · ' + E.seaText(st.player.seaRatio) : '') + '）<br>' +
-      '元海 ' + (st.player.seaRatio * 100).toFixed(1) + '% · 天赋日增 ' +
-      (t.rate * 100).toFixed(1) + '%<br>' +
+      '天赋强度判定：<b>' + escLocal(pk.grade) + '</b>（' + pk.steps + ' 步' +
+      (pk.seaText ? ' · ' + pk.seaText : '') + '）<br>' +
+      '最终采用：第 ' + (i + 1) + ' 张候选（共 ' + k.results.length + ' 张，玩家点选）<br>' +
+      '元海 ' + (pk.sea * 100).toFixed(1) + '% · 天赋日增 ' +
+      (S.state.player.talentRate * 100).toFixed(1) + '%<br>' +
       '礼成赐物：' + escLocal((_grant.added || []).join('、') || '无') +
       '<br>结果已写入本机存档与人物面板，开窍不可重刷。</div>' +
       '<div style="margin-top:8px"><button class="mini" data-lclose>返回青茅山</button></div>', bindClose);
     return true;
   }
   function localKaiLeave(notify) {
+    /* 三次走完但没点卡就离开：先封盘取最优，避免「丁等被无资质覆盖」 */
+    try {
+      var _k = localState().kai;
+      if (_k && _k.done && _k.picked < 0) sealKaiBest();
+    } catch (e) { }
     window.QM_LOCAL_KAI_ACTIVE = false;
     try {
       document.body.classList.remove('qm-phase-kai');
@@ -1979,9 +2075,10 @@
     try { syncBarSuppression(); } catch (e) { }
     renderFrame(0);
     saveState();     /* A2：开窍进度 / kaiDone 随返回一起落盘 */
+    try { syncKaiEntry(); } catch (e) { }
     if (notify) localModal('开 窍 大 典',
-      '<div class="kv">已返回青茅山。随时可从<b>玩家面板「开 窍 大 典」</b>' +
-      '按钮再触发（反馈浮层里也保留了一份入口）。</div>' +
+      '<div class="kv">已返回青茅山。未礼成前可从<b>玩家面板「开 窍 大 典」</b>' +
+      '按钮再触发（反馈浮层里也保留了一份入口）；礼成后入口自动隐藏，不可重刷。</div>' +
       '<div style="margin-top:8px"><button class="mini" data-lclose>关闭</button></div>', bindClose);
     return true;
   }
@@ -1995,19 +2092,59 @@
           big = document.getElementById('bigMap'),
           kai = document.getElementById('kai'),
           km = document.getElementById('kmQiao');
+      /* 只认 class .on / inline display:block，不用 getComputedStyle 兜底：
+         未显式打开的元素在部分 WebView / jsdom 里 computed display 可能是
+         block，会把 suppressed 永久置 true —— 关了 modal 浮层也回不来。 */
+      var isOn = function (x) {
+        if (!x) return false;
+        if (x.classList && x.classList.contains('on')) return true;
+        var sd = x.style && x.style.display;
+        return !!(sd && sd !== 'none');
+      };
       var active =
-        (modal && modal.classList.contains('on')) ||
-        (big && big.classList.contains('on')) ||
-        (kai && kai.style.display === 'block') ||
+        isOn(modal) || isOn(big) || isOn(kai) || isOn(km) ||
         b.classList.contains('qm-phase-kai') ||
-        b.classList.contains('qm-battle') ||
-        (km && km.classList.contains('on'));
+        b.classList.contains('qm-battle');
       b.classList.toggle('qm-bar-suppressed', !!active);
+      /* 浮层本体：硬关注音/伪元素残留 + 不透明 + 独立合成层（双保险） */
+      try { cleanBarLayer(); } catch (e) { }
+    } catch (e) { }
+  }
+  function cleanBarLayer() {
+    var bar = document.getElementById('qmOfflineBar'); if (!bar) return;
+    try {
+      bar.style.background = '#0a1216';
+      bar.style.opacity = '1';
+      bar.style.zIndex = '120';
+      bar.style.transform = 'translate3d(0,0,0)';
+      bar.style.setProperty('-webkit-transform', 'translate3d(0,0,0)');
+      bar.style.setProperty('contain', 'paint');
+      bar.querySelectorAll('rt,[data-py],[data-pinyin]').forEach(function (x) {
+        x.style.display = 'none';
+      });
+      bar.querySelectorAll('button').forEach(function (x) {
+        x.style.textShadow = 'none';
+        x.style.setProperty('-webkit-text-stroke', '0');
+      });
+    } catch (e) { }
+    /* 展开态 clamp 到视口右侧，不再停在地图正中压住「可做 / 动作」输入框；
+       折叠态、拖动记忆、位置记忆全部保留。 */
+    try {
+      if (!bar.classList.contains('qm-bar-folded')) {
+        var vw = window.innerWidth || 800, w = bar.offsetWidth || 300;
+        var L = parseFloat(bar.style.left);
+        if (isFinite(L)) {
+          var maxL = Math.max(8, vw - w - 8);
+          if (L > maxL) bar.style.left = maxL + 'px';
+          if (L < 0) bar.style.left = '8px';
+        }
+      }
     } catch (e) { }
   }
   function startBarObserver() {
     if (window.QM_BAR_OBSERVER_STARTED) return;
     window.QM_BAR_OBSERVER_STARTED = true;
+    try { installModalHooks(); } catch (e) { }
     syncBarSuppression();
     try {
       if (typeof MutationObserver !== 'undefined') {
@@ -2055,10 +2192,12 @@
         pity: !!res.pity, cd: res.cd, miss: res.miss,
         rateNormal: res.rateNormal, rateBoss: res.rateBoss, ts: Date.now()
       };
-      /* lastEncounter 指向本次路径最后一次【危险格】判定：
-         若整段末尾是「路」，也不要把它覆盖成 checked:false / rate 0，
-         否则真机报告又会读成「恒 false、概率 0」（0.15 的老症状）。 */
-      if (rec.checked || !L.lastEncounter) L.lastEncounter = rec;
+      /* offline-0.17 / R4：每次路径 roll 都刷新 lastEncounter 为本段判定，
+         不再留着上一会话的竹林命中（0.16 只在 checked 时覆盖，草地连走
+         24 段后报告仍显示旧 hit）。另存 lastDangerEncounter 保留最近一次
+         危险格判定，两个字段都进导出，口径一目了然。 */
+      L.lastEncounter = rec;
+      if (rec.checked) L.lastDangerEncounter = rec;
       L.encounterLog.push(rec);
       if (L.encounterLog.length > 24) L.encounterLog.shift();
       traceLocal(L.moveTrace, { type: 'encounter_roll', hit: rec.hit,
@@ -2078,6 +2217,9 @@
   function syncBoardOverride() {
     try {
       window.QM3L_BOARD_OVERRIDE = boardFrame();
+      /* offline-0.17 / R2：礼成后不留死按钮。人物面板那份隐藏，
+         反馈浮层那份灰掉并禁用（保留 DOM，导出/诊断仍能找到它）。 */
+      try { syncKaiEntry(); } catch (e) { }
       var st = S.state, pl = st && st.player;
       if (!pl) return;
       pl.tasks = Array.isArray(pl.tasks) ? pl.tasks : [];
@@ -2115,6 +2257,26 @@
      修复前 gu_craft 落到 LOCAL.handle 的 default:false → 真空转：
      投入材料既没扣、也没产出。这里校验 → 扣除 → 同源配方判定 →
      grantLocal 写回背包与存档（含去重）→ 明确结果，失败也不静默。 */
+  /* ================= offline-0.17 · R2：开窍入口状态 ================= */
+  function syncKaiEntry() {
+    var done = !!(localState().kaiDone);
+    try {
+      var kb = document.getElementById('btnKaiLocal');
+      if (kb) { kb.style.display = done ? 'none' : ''; kb.classList.toggle('on', !done); }
+    } catch (e) { }
+    try {
+      var bar = document.getElementById('qmOfflineBar');
+      if (bar) bar.querySelectorAll('button').forEach(function (b) {
+        if (/开\s*窍\s*大\s*典/.test(b.textContent)) {
+          b.disabled = done;
+          b.style.opacity = done ? '.42' : '';
+          b.title = done ? '开窍已完成，不可重刷' : '';
+          b.style.display = done ? 'none' : '';
+        }
+      });
+    } catch (e) { }
+  }
+
   function localGuCraft(o) {
     var st = S.state, pl = st && st.player, E = window.ENGINE, L = localState();
     if (!pl) return true;
@@ -2124,6 +2286,15 @@
         '<div style="margin-top:8px"><button class="mini" data-lclose>知道了</button></div>', bindClose);
       return true;
     }
+    /* offline-0.17 / R3：三态快照直接取背包面板真正读的字段 me.inventory
+       （client.html allItems() 只读 inventory，不读 bag）。0.16 的产出写进了
+       pl.bag，界面看不到 → 真机「计数写了、背包没动」。 */
+    function invSnap() {
+      var o2 = {};
+      for (var k in (pl.inventory || {})) if (Number(pl.inventory[k]) > 0) o2[k] = Number(pl.inventory[k]);
+      return o2;
+    }
+    var before = invSnap();
     function own(n) {
       var v = Number((pl.inventory || {})[n] || 0);
       (pl.bag || []).forEach(function (x) { if (x === n) v++; });
@@ -2157,7 +2328,7 @@
           if (pl.bag[bi] === nm) { pl.bag.splice(bi, 1); q--; }
       }
     }
-    /* 同源配方：REFINE_RECIPES + refineRoll（engine.js 已导出，不补概率表） */
+    var afterInput = invSnap();
     var rid = o && o.recipe_id,
         rec = (E && E.REFINE_RECIPES && rid) ? E.REFINE_RECIPES[rid] : null;
     var roll = (rec && E.refineRoll)
@@ -2172,28 +2343,42 @@
       }
       outName = pool.length ? pool[Math.floor(Math.random() * pool.length)] : '月光蛊';
     }
+    /* 关键修复：用「材料」通道让 grantLocal 把产出写进 inventory（背包可见），
+       不再只写 pl.bag。key 每次唯一且记进 craftLog，不会被固定去重 key 吞。 */
     var key = 'craft:' + Date.now() + ':' + Math.random().toString(36).slice(2, 6);
-    var grant = roll.success ? grantLocal({ 蛊虫: outName }, 'craft', key) : null;
+    var grant = roll.success ? grantLocal({ 材料: outName + '×1' }, 'craft', key) : null;
+    if (roll.success) {
+      pl.bag = pl.bag || [];
+      pl.bag.push(String(outName));       /* 蛊虫袋语义保留，但展示以 inventory 为准 */
+    }
+    var after = invSnap();
     L.craftLog = L.craftLog || [];
-    L.craftLog.push({ ts: Date.now(), inputs: need, recipe: rid || '自由合炼',
-                      success: !!roll.success, rate: roll.rate,
-                      output: roll.success ? outName : null });
+    var entry = { ts: Date.now(), inputs: need, recipe: rid || '自由合炼',
+                  success: !!roll.success, rate: roll.rate,
+                  output: roll.success ? outName : null, grantKey: key,
+                  before: before, afterInput: afterInput, after: after };
+    L.craftLog.push(entry);
     if (L.craftLog.length > 20) L.craftLog.shift();
+    L.craftLast = entry;
     saveState(); renderFrame(0);
     localModal('合 炼 · 结 算',
       '<div class="kv" style="font-size:11px;line-height:1.9">' +
       (rec ? '配方 <b>' + escLocal(rec.配方名 || rid) + '</b>' : '自由合炼 · 自创蛊通道') +
       '<br>成功率 ' + (Number(roll.rate || 0) * 100).toFixed(0) + '%<br>' +
-      '投入已扣除：' + escLocal(Object.keys(need).map(function (x) {
+      '<br>投入已扣除：' + escLocal(Object.keys(need).map(function (x) {
         return x + '×' + need[x]; }).join('、')) + '<br>' +
+      '<b>投入前背包</b>：' + escLocal(JSON.stringify(before)) + '<br>' +
+      '<b>扣除后背包</b>：' + escLocal(JSON.stringify(afterInput)) + '<br>' +
+      '<b>产出物</b>：' + escLocal(roll.success ? outName + '×1' : '无（失败）') + '<br>' +
+      '<b>投入后背包</b>：' + escLocal(JSON.stringify(after)) + '<br>' +
       (roll.success
-        ? '产出 <b>' + escLocal(outName) + '</b> 已入背包（' +
-          escLocal(((grant && grant.added) || []).join('、') || outName) + '）'
-        : '合炼失败：投入材料已消耗，未产出（同源 T03 后果，材料不返还）') +
-      '<br>结果已写入本机存档。</div>' +
+        ? '产出已入背包（与战斗 / 悬赏 / 开窍同一套 grantLocal 链路）'
+        : '合炼失败：投入材料已消耗，未产出（同源 T03，材料不返还）') +
+      '<br>结果已写入本机存档，重进不丢。</div>' +
       '<div style="margin-top:8px"><button class="mini" data-lclose>知道了</button></div>', bindClose);
     return true;
   }
+
 
   var LOCAL = {
     board: LOCAL_BOARD,
@@ -2213,7 +2398,7 @@
         case 'kai_open':          return localKaiOpen();
         case 'kai_leave':         return localKaiLeave(true);
         case 'kaiqiao_hold':      return o.on === false ? true : localKaiStep();
-        case 'kaiqiao_pick':      return localKaiPick(+o.index || 0);
+        case 'kaiqiao_pick':      return localKaiPick(o.index == null ? null : +o.index);
         /* offline-0.16 / B4：玉盘合炼投料此前落到 default:false 静默空转 */
         case 'gu_craft':          return localGuCraft(o);
         case 'refine_start':      return localGuCraft({ items: [], recipe_id: o.id });
@@ -2411,6 +2596,7 @@
                 device: dev, bug_count: BUGS.length, log_count: S.log.length,
                 renderFrameCount: D.renderFrameCount, lastFrameTs: D.lastFrameTs,
                 lastFrameType: D.lastFrameType,
+                frameSamples: (D.frameSamples || []).slice(-12),
                 readyState: document.readyState,
                 viewState: document.body ? document.body.className : '',
                 phase: (window.me && window.me.phase) || 'login',
@@ -2437,13 +2623,27 @@
       grantLogCount: Object.keys((LC.grantLog || {})).length,
       lastEncounter: LC.lastEncounter || null,
       encounterRolls: rolls.slice(-12),
-      encounterStats: { rolls: rolls.length, checked: ck, hit: ht, boss: bs },
+      encounterStats: { rolls: rolls.length, checked: ck, hit: ht, boss: bs,
+                        reason: ck ? '危险格白名单判定' :
+                          (rolls.length ? '非白名单地形 / 冷却期：checked=false 为同源设计' : '本次未移动') },
+      lastDangerEncounter: LC.lastDangerEncounter || null,
       craftCount: (LC.craftLog || []).length,
+      craftLast: LC.craftLast || null,
+      craftSnapshots: (LC.craftLog || []).slice(-3).map(function (x) {
+        return { before: x.before, afterInput: x.afterInput, output: x.output,
+                 after: x.after, grantKey: x.grantKey, success: x.success };
+      }),
       codexFullCount: codexFrame({ kind: '蛊虫' }).total,
       kaiProgress: { round: LC.kai.round, step: LC.kai.step,
                       totalStep: LC.kai.totalStep || 0, done: !!LC.kai.done,
-                      picked: LC.kai.picked, kaiDone: !!LC.kaiDone,
+                      picked: LC.kai.picked, pickedBy: LC.kai.pickedBy || null,
+                      pickedMeaning: LC.kai.picked < 0 ? '未选' :
+                        ('最终采用第 ' + (LC.kai.picked + 1) + ' 张候选 · ' +
+                         (LC.kai.pickedBy === 'auto-best' ? '未点选自动取最优' : '玩家点选')),
+                      kaiDone: !!LC.kaiDone,
                       grade: (PL.kai && PL.kai.grade) || null,
+                      steps: (PL.kai && PL.kai.steps) || 0,
+                      seaText: (PL.kai && PL.kai.seaText) || '',
                       seaRatio: PL.seaRatio, results: LC.kai.results },
                                specialTiles: specialTilesLocal(),
                               completed: Object.keys(LC.completed).length,

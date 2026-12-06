@@ -4259,6 +4259,8 @@ body.qm-battle #qm010Ver,body.qm-battle #qm010HotBtn{display:none}
     <div id="tbGate"></div></div>
   <div><div class="tbrow" id="tbPeople"></div><div class="tbrow" id="tbActs"></div></div>
   <div class="lb" id="tbRight" style="text-align:right"></div>
+  <div class="lb" id="qmEncHint" style="grid-column:1/-1;text-align:center;
+       color:var(--dim);font-size:9px;opacity:.82">遇敌口径：仅 竹林 → 竹林 / 竹林深处 相邻移动判定（v0.1.8 同源白名单）· 命中后 3 次移动冷却</div>
 </div>
 
 <!-- 通用弹窗 -->
@@ -4393,7 +4395,8 @@ function render(){
     `蛊虫袋 <b>${me.bag.length}</b> · 图鉴 <b>${me.codexSeen.length}</b> · 剩余寿元 <b>${me.leftYears}</b> 年<br>`;
 $('#qiaoSea').style.height=qmSeaFillHeight(me.seaRatio);
 $('#qiaoCap').textContent='元海 '+(me.seaRatio*100).toFixed(1)+'%'+
-  (me.kai&&me.kai.grade?(' · 天赋 '+me.kai.grade+' · '+(me.kai.steps||0)+' 步'):'');
+  (me.kai&&me.kai.grade?(' · 天赋 '+me.kai.grade+' · '+(me.kai.steps||0)+' 步'+
+    (me.kai.seaText?(' · '+me.kai.seaText):'')):'');
   const bl=$('#btnLevel');if(bl){bl.disabled=!me.canLevel;
     bl.textContent=me.canLevel?'进阶（经验已满）':'手动进阶（经验未满）';}
   renderMap(); renderTilebar(); if(me.spar) renderSpar(); else renderFight(); renderBattleStage();
@@ -4453,6 +4456,17 @@ function renderMap(){
   // 阶段2a：地点元数据优先取服务端 cfg，兜底同源 engine.js（与 Q82 单一口径一致）
   const PI=(cfg&&cfg.places)||(E&&E.WORLD&&E.WORLD.PLACES)||{};
   $('#mapTitle').textContent=(me.regionFaction||'蛊仙传 · 野外')+' · 地 图（以玩家为中心）';
+  /* offline-0.17 / R4：危险格给就地提示，非竹林格明确不刷怪，避免误判「遇敌坏了」 */
+  try {
+    var _ht=$('#qmEncHint'), _tn=(me.tile&&me.tile.name)||'';
+    if(_ht){
+      var _dg=(_tn==='竹林'||_tn==='竹林深处');
+      _ht.textContent=_dg
+        ? ('危险格「'+_tn+'」· 相邻危险格移动逐格判定：竹林 25% / 深处 40%+15% 首领 · 命中后 3 次移动冷却')
+        : ('遇敌口径：仅 竹林 → 竹林 / 竹林深处 相邻移动判定（v0.1.8 同源白名单）· 「'+(_tn||'本格')+'」不在白名单');
+      _ht.style.color=_dg?'var(--gold)':'var(--dim)';
+    }
+  } catch(e){}
   // 阶段3a：按视口格数裁中心切片；App 注入 QM_VIEW_N=11，格子同步缩小，一屏显示完
   const N=(window.QM_VIEW_N||15), half=Math.floor(N/2);
   const _grid=vp.grid||[], _vr=vp.r0||0, _vc=vp.c0||0;
@@ -8598,10 +8612,31 @@ html body.qm-battle #btStage .bt-zlabel{
 /* ===== 公测反馈面板：默认收缩成小胶囊，可展开、可拖动、位置记忆 ===== */
 #qmOfflineBar{position:fixed;right:8px;bottom:52px;z-index:120;
   width:min(330px,92vw);max-height:72vh;display:flex;flex-direction:column;
-  background:#0a1216;border:1px solid #2f4a55;border-radius:9px;
+  background:#0a1216 !important;border:1px solid #2f4a55;border-radius:9px;
   color:#dce8ee;font:12px/1.5 system-ui,sans-serif;
   box-shadow:0 4px 18px rgba(0,0,0,.45);overflow:hidden;
-  isolation:isolate;transform:translateZ(0);-webkit-transform:translateZ(0)}
+  /* offline-0.17 / R1：真机仍有「标题/按钮拼音小字 + 底图文字叠印」。
+     全仓 25 个 style 块、21 段内联脚本均无 <ruby> / rt / pinyin / data-py /
+     attr() 字面量，小字不是仓库生成的注音节点；它是 fixed 浮层在半透明
+     背景 + 多层 transform 合成下，把文字描边 / 底图文字重复合成的重影。
+     这里从渲染层根除：完全不透明 + 独立合成层 + contain:paint，
+     并硬关掉浮层内一切伪元素 content / 文字描边 / 强调记号。 */
+  opacity:1 !important;isolation:isolate !important;
+  transform:translate3d(0,0,0) !important;-webkit-transform:translate3d(0,0,0) !important;
+  backface-visibility:hidden !important;-webkit-backface-visibility:hidden !important;
+  contain:paint;filter:none !important}
+#qmOfflineBar,#qmOfflineBar *{
+  text-shadow:none !important;-webkit-text-stroke:0 !important;
+  text-emphasis:none !important;-webkit-text-emphasis:none !important;
+  text-decoration:none !important}
+#qmOfflineBar rt,#qmOfflineBar ruby rt,#qmOfflineBar [data-py],
+#qmOfflineBar [data-pinyin]{display:none !important;font-size:0 !important}
+#qmOfflineBar button::before,#qmOfflineBar button::after,
+#qmOfflineBar .qm-bar-title::before,#qmOfflineBar .qm-bar-title::after,
+#qmOfflineBar .qm-bar-note::before,#qmOfflineBar .qm-bar-note::after,
+#qmOfflineBar .qm-bar-fb::before,#qmOfflineBar .qm-bar-fb::after,
+#qmOfflineBar .qm-bar-head::before,#qmOfflineBar .qm-bar-head::after{
+  content:none !important;display:none !important}
 #qmOfflineBar.qm-bar-folded{width:auto;min-width:104px;max-height:none}
 #qmOfflineBar.qm-bar-folded .qm-bar-body{display:none !important}
 .qm-bar-head{display:flex;align-items:center;gap:6px;flex:0 0 auto;
@@ -8614,8 +8649,10 @@ html body.qm-battle #btStage .bt-zlabel{
 .qm-bar-grip{color:#8fa6b0;font-size:13px;letter-spacing:1px;flex:0 0 auto}
 .qm-bar-foldbtn{flex:0 0 auto;padding:2px 7px;font-size:10px;cursor:pointer;
   border:1px solid #3a4a52;background:#16232a;color:#dce8ee;border-radius:4px}
-.qm-bar-body{padding:8px 9px;overflow-y:auto;flex:1 1 auto;min-height:0}
-.qm-bar-row{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px}
+.qm-bar-body{padding:8px 9px;overflow-y:auto;flex:1 1 auto;min-height:0;
+  display:flex;flex-direction:column;gap:6px}
+.qm-bar-body>*{flex:0 0 auto}
+.qm-bar-row{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:0}
 .qm-bar-row button{padding:4px 7px;font-size:11px;border:1px solid #3a4a52;
   background:#16232a;color:#dce8ee;border-radius:5px;cursor:pointer}
 .qm-bar-note{color:#8fa6b0;font-size:10px;margin-bottom:6px}
@@ -8632,6 +8669,10 @@ html body.qm-battle #btStage .bt-zlabel{
    天然高于它；同时在 body 上挂 qm-bar-suppressed 把整个浮层收起，
    关闭后原位恢复，折叠/拖动/位置记忆都不受影响。 */
 body.qm-bar-suppressed #qmOfflineBar{display:none !important}
+/* offline-0.17 / R1：展开态不再停在地图正中压住「可做 / 动作」输入框。
+   JS 在展开时把 left/top clamp 到视口右侧，折叠态仍贴右下小胶囊。
+   拖动、折叠、位置记忆全部保留，只是不允许展开态覆盖主内容列。 */
+#qmOfflineBar:not(.qm-bar-folded){max-width:min(330px,44vw)}
 </style>
 
 <style id="qmAnimCss">
