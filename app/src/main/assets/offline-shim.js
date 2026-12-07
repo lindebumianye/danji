@@ -975,10 +975,14 @@
   /* M6：判完 → 写回 player → saveState → 同一次 tick emitFrame(snapshot) → render()
      全量重绘（面板 → 背包 → 地图 → 玉盘局部），顺序不能反。 */
   function commitLocal() {
+    /* S3 / M3 §3.2：裁决 → saveState → 主 render() 全量 → 玉盘局部 → 地图增量，顺序不反。
+       唯一 type:'snapshot' 下发通道；progress 只在 player.fight.progress / spar.progress 字段内。 */
     saveState();
-    renderFrame(0);
+    renderFrame(0);                                        /* 主 render 全量（面板/背包/地图） */
     try { if (typeof window.qm3jCraftRender === 'function') window.qm3jCraftRender(); }
-    catch (e) { }
+    catch (e) { }                                          /* 玉盘局部重绘 */
+    try { if (typeof window.QM_MM_REFRESH === 'function') window.QM_MM_REFRESH(false); }
+    catch (e) { }                                          /* M5 地图增量通道，保留不删 */
     return true;
   }
 
@@ -2003,6 +2007,166 @@
     return k;
   }
 
+  /* ================= S2 / 第 16 条：开窍礼盒 gift_open 本地等价 =================
+     真源 server/index.js L1559-1569 原文链路（只取结构，不作 client 对齐真源）：
+       case 'gift_open':
+         const gi = (p.bag||[]).indexOf(GIFT_ITEM);
+         need(client, gi>=0, '没有可用的'+GIFT_ITEM)
+         grantGu(p, name, GIFT_ITEM);          ← 所选蛊入包 + 礼盒消耗
+         剩余个数提示
+     单机库存口径：礼盒在 pl.inventory['开窍礼盒']（真源背包契约），
+     蛊虫袋在 pl.bag。修后导出应见 gift_open 进 intent 流 + 所选蛊入包 +
+     grantLog +1 + 开窍礼盒 before 1 → after 0。 */
+  function localGiftOpen(o) {
+    var L = localState(), st = S.state, pl = st && st.player;
+    if (!pl) return true;
+    var GIFT = '开窍礼盒';
+    pl.inventory = pl.inventory || {};
+    var have = Number(pl.inventory[GIFT] || 0);
+    if (!(have > 0)) { toastLocal('没有可用的' + GIFT); return true; }
+    var name = String((o && (o.gu || o.name)) || '');
+    if (!name) {
+      var pool = (pl.giftPool && pl.giftPool.slice()) || giftPoolLocal();
+      name = pool[0] || '月光蛊';
+    }
+    /* 所选蛊入包（蛊虫袋），礼盒消耗 1 个 —— 一次点击一条链路 */
+    pl.bag = pl.bag || [];
+    pl.bag.push(name);
+    pl.inventory[GIFT] = have - 1;
+    if (pl.inventory[GIFT] <= 0) delete pl.inventory[GIFT];
+    var gkey = 'gift:' + Date.now() + ':' + name;
+    L.grantLog = L.grantLog || {};
+    L.grantLog[gkey] = { source: 'gift_open', added: [name + '（蛊虫袋）', GIFT + '-1'], ts: Date.now() };
+    L.lastGiftOpen = { gu: name, giftBefore: have, giftAfter: have - 1, ts: Date.now() };
+    try { window.QM_LOCAL_GIFT_LAST = L.lastGiftOpen; } catch (e) { }
+    /* S3：裁决 → saveState → 同一拍 push(snapshot) → render() */
+    commitLocal();
+    toastLocal('获得 ' + name + ' · ' + GIFT + ' 剩余 ' + (have - 1) + ' 个');
+    return true;
+  }
+  window.QM_LOCAL_GIFT_OPEN = localGiftOpen;   /* 验收探针 */
+
+  /* ================= S1 / 第 2 条定案：三条定时器 + 唯一 snapshot 通道 =================
+     T1 1000ms worldTick  : 开窍 5 步/tick（E.kaiStep）、日结、craft/refine 到期结算
+     T2   50ms 战斗·切磋  : E.battleTick → ready[0] → progress 溢出继承 → E.enemyTurn
+     T3  200ms 移动逐格   : pathQueue.shift() 逐格 + E.passableWorldFor 硬拦（注释推定值）
+     三者【不共用 tick】，但【共用唯一一条下发通道】commitLocal() → type:'snapshot'。
+     主干 client.html 没有帧循环，帧全由本层 push；不复用、不另造 type:'progress' 帧。 */
+  var LOCAL_TICKS = window.QM_LOCAL_TICKS = { t1: null, t2: null, t3: null, started: false, beats: { t1: 0, t2: 0, t3: 0 } };
+  function localKaiHold(o) {
+    var k = kaiState();
+    if (k.done || k.picked >= 0) return true;
+    k.holding = !(o && o.on === false);
+    if (!k.holding) return true;
+    kaiState(); saveState();
+    /* 不再同步跑 5 步：由 T1 下一拍推进，进度条/开窍过程逐拍可见 */
+    renderFrame(0);
+    return true;
+  }
+  /* T1 每拍：开窍推进 5 步 / 日结 / 合炼到期结算（按 world.days，同源 E.refineRoll） */
+  function worldTickLocal() {
+    var changed = false, L = localState(), k = kaiState(), st = S.state, pl = st && st.player, E = window.ENGINE;
+    try {
+      if (k && k.holding && !k.done && k.picked < 0) { localKaiStep(); changed = true; }
+    } catch (e) { }
+    try { if (maybeSettleDay() > 0) changed = true; } catch (e) { }
+    /* craftJobs / refineJobs 到期：按 world.days 判定，产出走同源 E.refineRoll */
+    try {
+      var jobs = (pl && Array.isArray(pl.craftJobs)) ? pl.craftJobs : [];
+      for (var ji = jobs.length - 1; ji >= 0; ji--) {
+        var j = jobs[ji];
+        if (!j || j.untilDays == null || +st.world.days < +j.untilDays) continue;
+        var rec = (E && typeof E.refineRecipeById === 'function' && j.recipe_id)
+          ? E.refineRecipeById(j.recipe_id) : null;
+        var ok = true, rate = null;
+        if (rec && E && typeof E.refineRoll === 'function') {
+          var rr = E.refineRoll(rec, Math.random, 0); ok = rr.success; rate = rr.rate;
+        }
+        if (ok) {
+          var out = rec ? (rec.输出 || rec.output) : (j.输出 || j.output);
+          if (out) {
+            pl.bag = pl.bag || []; pl.bag.push(String(out));
+            L.grantLog = L.grantLog || {};
+            L.grantLog['craft:' + (j.id || ji)] = { source: 'craft_settle', added: [String(out)], ts: Date.now() };
+          }
+        }
+        pl.lastCraftResult = { id: j.id || ('craft_' + ji), ok: ok, rate: rate,
+                               输出: rec ? (rec.输出 || rec.output) : null, ts: Date.now() };
+        jobs.splice(ji, 1);
+        changed = true;
+      }
+    } catch (e) { }
+    return changed;
+  }
+  /* T2 每拍：战斗进度条 0→100，走 engine.battleTick / enemyTurn / battleOver */
+  function fightTickLocal() {
+    var st = S.state, pl = st && st.player, E = window.ENGINE;
+    if (!pl || !pl.fight || !pl.fight.running) return false;
+    var f = pl.fight;
+    f.progress = f.progress || {};
+    var units = Array.isArray(f.units) ? f.units : [];
+    if (!E || typeof E.battleTick !== 'function' || !units.length) return false;
+    var ready = E.battleTick(units, f.progress);
+    if (!ready || !ready.length) return true;   /* 未走满 100，仍推一帧 progress */
+    var actor = ready[0];
+    f.progress[actor] = Math.max(0, (f.progress[actor] || 0) - (E.CFG ? E.CFG.TRACK_MAX : 100));
+    if (actor === 'me') {
+      f.running = false; pl.waitingAction = true;
+    } else {
+      try {
+        var enemy = units.find(function (u) { return u.id === actor; });
+        if (enemy && typeof E.enemyTurn === 'function') {
+          var r = E.enemyTurn({ units: units, player: pl, worldDays: st.world ? st.world.days : 1 }, enemy, Math.random);
+          (r.logs || []).forEach(function (x) { });
+          var me = units.find(function (u) { return u.id === 'me'; });
+          if (me) pl.hp = me.hp;
+          var over = (typeof E.battleOver === 'function') ? E.battleOver(units) : null;
+          if (over && over.over) { f.running = false; pl.fight = f; settleBattle(over.win); }
+        }
+      } catch (e) { }
+    }
+    return true;
+  }
+  /* T3 每拍：移动逐格（200ms 为注释推定值，截图内未显示实参，明账标注） */
+  function moveTickLocal() {
+    var L = localState(), st = S.state, E = window.ENGINE;
+    if (!L || !st || !Array.isArray(L.moveQueue) || !L.moveQueue.length) return false;
+    var nxt = L.moveQueue.shift();
+    if (!nxt) return false;
+    try {
+      if (E && typeof E.passableWorldFor === 'function' &&
+          !E.passableWorldFor(st.player, nxt.r, nxt.c, false)) {
+        L.moveQueue = [];                 /* 身份硬拦层：拦住即清空路径 */
+        return true;
+      }
+    } catch (e) { }
+    st.tile = { r: nxt.r, c: nxt.c, name: nxt.name || (st.tile && st.tile.name) || '' };
+    try { if (E && typeof E.viewportOf === 'function') st.viewport = E.viewportOf(nxt.r, nxt.c); } catch (e) { }
+    try { tryLocalEncounter(st.tile, nxt); } catch (e) { }
+    return true;
+  }
+  function startLocalTicks() {
+    if (LOCAL_TICKS.started) return;
+    LOCAL_TICKS.started = true;
+    LOCAL_TICKS.t1 = setInterval(function () {
+      LOCAL_TICKS.beats.t1++;
+      var ch = false; try { ch = worldTickLocal(); } catch (e) { }
+      /* 哪条定时器裁决，就在那拍末尾 push 一帧走原样 render 链路（S3） */
+      if (ch) commitLocal();
+    }, 1000);
+    LOCAL_TICKS.t2 = setInterval(function () {
+      LOCAL_TICKS.beats.t2++;
+      var ch = false; try { ch = fightTickLocal(); } catch (e) { }
+      if (ch) commitLocal();
+    }, 50);
+    LOCAL_TICKS.t3 = setInterval(function () {
+      LOCAL_TICKS.beats.t3++;
+      var ch = false; try { ch = moveTickLocal(); } catch (e) { }
+      if (ch) commitLocal();
+    }, 200);
+  }
+  window.QM_LOCAL_START_TICKS = startLocalTicks;
+
   function localKaiOpen() {
     var L = localState();
     if (L.kaiDone) {
@@ -2093,7 +2257,9 @@
     var qiaoCap = Number(pl.qiaoCap) || 1;
     var zyMax = (E && typeof E.zhenyuanMaxOf === 'function')
       ? E.zhenyuanMaxOf(qiaoCap, sea) : Math.round(qiaoCap * sea);
-    pl.zhenyuanMax = Math.max(Number(pl.zhenyuanMax) || 50, Math.round(zyMax));
+    /* Q5 定案：删掉「保底 ≥50」这个单机自加内容值，走 engine.js 同源原值。
+       日志 zhenyuanMax 50 / delta.seaRatio 0.12 作为 S3「写回未贯通」现场存档。 */
+    pl.zhenyuanMax = Math.round(zyMax);
     pl.zhenyuan = pl.zhenyuanMax;
     pl.hp = Number(pl.hpMax) || 100;
     pl.kai = { done:true, picked:i, pickedBy:'user', grade:grade,
@@ -2136,7 +2302,7 @@
       if (one.failed || one.capped) {
         var se = (E && typeof E.kaiSettle === 'function')
           ? E.kaiSettle(k.step, one.capped ? '50 步封顶'
-                        : '失败 · 按已走到 ' + k.step + ' 步结算')
+                        : '按已走到 ' + k.step + ' 步结算')
           : { steps: k.step, name: '无资质', sea: 0, reason: '本地兜底' };
         /* 反例修正：sea 只取 kaiSettle 的结果，step<10 一律 0，不另配默认元海 */
         k.results[k.round] = { name: se.name, grade: se.name,
@@ -2427,19 +2593,41 @@
       }
     }
     var afterInput = invSnap();
+    /* 第三节（移植链）：配方一律由 engine.js REFINE_RECIPES 固定给出，
+       不再「自由合炼 / 投入兽骨×1 随机产出 0.85」。用户实感「合炼给的蛊对不上」即此项。 */
     var rid = o && o.recipe_id,
-        rec = (E && E.REFINE_RECIPES && rid) ? E.REFINE_RECIPES[rid] : null;
-    var roll = (rec && E.refineRoll)
-      ? E.refineRoll(rec, Math.random, 0)
-      : { success: Math.random() < 0.85, rate: 0.85 };
-    var outName = rec ? (rec.输出 || rec.输出蛊虫 || null) : null;
-    if (!outName) {
-      var pool = [];
-      if (E && E.GU_BATTLE && E.GU_BATTLE.gu) {
-        for (var gn in E.GU_BATTLE.gu)
-          if (Number(E.GU_BATTLE.gu[gn].转数 || 1) === 1) pool.push(gn);
+        rec = (E && typeof E.refineRecipeById === 'function' && rid)
+          ? E.refineRecipeById(rid)
+          : ((E && E.REFINE_RECIPES && rid) ? E.REFINE_RECIPES[rid] : null);
+    if (!rec && E && E.REFINE_RECIPES) {
+      /* 无 recipe_id 时按投入材料反查固定配方（逐项匹配「输入」里的 n/名称） */
+      var _keys = Object.keys(need), _hit = null;
+      for (var _rk in E.REFINE_RECIPES) {
+        var _r = E.REFINE_RECIPES[_rk], _ins = _r.输入 || _r.input || [];
+        if (!_ins.length) continue;
+        var _names = _ins.map(function (x) { return x.n || x.名称 || x.name; });
+        if (_keys.length === _names.length &&
+            _keys.every(function (n) { return _names.indexOf(n) >= 0; })) { _hit = _r; break; }
       }
-      outName = pool.length ? pool[Math.floor(Math.random() * pool.length)] : '月光蛊';
+      rec = _hit;
+    }
+    if (!rec) {
+      localModal('合 炼 · 未匹配配方',
+        '<div class="kv" style="font-size:11px;line-height:1.9">本次投入未匹配到 ' +
+        'engine.js REFINE_RECIPES 固定配方，未扣除材料、未产出。<br>' +
+        '<span style="color:var(--dim)">移植链口径：不再自由合炼随机给蛊。</span></div>' +
+        '<div style="margin-top:8px"><button class="mini" data-lclose>知道了</button></div>', bindClose);
+      return true;
+    }
+    var roll = (E && typeof E.refineRoll === 'function')
+      ? E.refineRoll(rec, Math.random, 0)
+      : { success: Math.random() < (Number(rec.率) || 0), rate: Number(rec.率) || 0 };
+    var outName = rec.输出 || rec.输出蛊虫 || rec.output || null;
+    if (!outName) {
+      localModal('合 炼 · 配方缺输出',
+        '<div class="kv">固定配方 ' + escLocal(rec.编号 || rid || '') + ' 未定义输出，未产出。</div>' +
+        '<div style="margin-top:8px"><button class="mini" data-lclose>知道了</button></div>', bindClose);
+      return true;
     }
     /* 关键修复：用「材料」通道让 grantLocal 把产出写进 inventory（背包可见），
        不再只写 pl.bag。key 每次唯一且记进 craftLog，不会被固定去重 key 吞。 */
@@ -2451,7 +2639,7 @@
     }
     var after = invSnap();
     L.craftLog = L.craftLog || [];
-    var entry = { ts: Date.now(), inputs: need, recipe: rid || '自由合炼',
+    var entry = { ts: Date.now(), inputs: need, recipe: (rec && (rec.编号 || rec.配方名)) || rid || '固定配方',
                   success: !!roll.success, rate: roll.rate,
                   output: roll.success ? outName : null, grantKey: key,
                   before: before, afterInput: afterInput, after: after };
@@ -2463,7 +2651,7 @@
     commitLocal();
     localModal('合 炼 · 结 算',
       '<div class="kv" style="font-size:11px;line-height:1.9">' +
-      (rec ? '配方 <b>' + escLocal(rec.配方名 || rid) + '</b>' : '自由合炼 · 自创蛊通道') +
+      (rec ? '配方 <b>' + escLocal(rec.配方名 || rid) + '</b>' : '固定配方 · 未匹配到 REFINE_RECIPES 条目') +
       '<br>成功率 ' + (Number(roll.rate || 0) * 100).toFixed(0) + '%<br>' +
       '<br>投入已扣除：' + escLocal(Object.keys(need).map(function (x) {
         return x + '×' + need[x]; }).join('、')) + '<br>' +
@@ -2496,8 +2684,13 @@
         case 'day_advance':        return localAdvanceDay(o);
         case 'battle_leave':      return battleLeave();
         case 'kai_open':          return localKaiOpen();
+        /* S2 实锤：真源 qm010Js 发 {type:'gift_open',gu:n}；原 shim 无 handler，
+           只落 default 分支 renderFrame → 零 kai_open / 零 grant，礼盒 1→1 未扣。 */
+        case 'gift_open':         return localGiftOpen(o);
         case 'kai_leave':         return localKaiLeave(true);
-        case 'kaiqiao_hold':      return o.on === false ? true : localKaiStep();
+        /* S1：按住只置 holding，5 步/tick 由 T1 worldTick 镜像服务端推进，
+           不再一次 intent 同步跑完 5 步直接 settle。 */
+        case 'kaiqiao_hold':      return localKaiHold(o);
         case 'kaiqiao_pick':      return localKaiPick(o.index == null ? null : +o.index);
         /* offline-0.16 / B4：玉盘合炼投料此前落到 default:false 静默空转 */
         case 'gu_craft':          return localGuCraft(o);
@@ -2615,6 +2808,8 @@
       try { startBarObserver(); } catch (e) { }
       renderFrame(0);
       saveState();
+      /* S1 / 第 2 条：shim 自起三条定时器镜像服务端，主干无帧循环 */
+      try { startLocalTicks(); } catch (e) { }
       /* offline-0.15 · 第 3 项选方案 ①：对齐联机版「首次进入自动触发」。
          去重口径：L.kaiDone（选完天赋后置 true，永不再触发，奖励只发一次）+
          L.kaiAutoShown（本次启动只弹一次；中途点「稍后再来」后可用工具条
@@ -2653,7 +2848,8 @@
       traceLocal(localState().intentTrace, o, 60);
       /* M6：判完 → 写回 player → saveState → 同一次 tick 下发 snapshot → render() */
       try { kaiState(); } catch (e) { }
-      saveState();
+      /* S3：写回统一一条 —— 裁决 → saveState → 同一次 tick 的 push/全量重绘 */
+      commitLocal();
       return true;
     },
     state: function () { return S.state; },

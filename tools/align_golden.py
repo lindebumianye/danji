@@ -50,6 +50,7 @@
   · 产物仍零权限 / 零第三方 SDK / 零热更 / 零埋点；立绘不进热更。
 """
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -60,6 +61,10 @@ import time
 from pathlib import Path
 
 # 纯联网模块：整块删除（按 <script id="..."> 精确切，不做模糊匹配）
+ENGINE_GOLDEN_MD5 = "58c6cf9498f49e13b6d2125906e42c39"
+
+OVERLAY_TEMPLATE = '/* =========================================================================\n * offline-overlay.js —— 单机唯一允许的附加层（独立挂载，不进 client.html 主干）\n *\n * 本文件由移植链 tools/align_golden.py ⑦b\' 生成，与 66d700e3… 真源主干解耦。\n * 明账：材料包 00_交付说明.md 写明「没搬旧版浮层」，53c4964 在 shallow clone\n *       中不可达，故按 A6 兜底【新写】，非历史原样恢复。\n * 契约（R0）：\n *   · 开窍页 / 悬赏 modal / 全图打开时整块自动收起，关闭后原位恢复\n *   · z-index 不高于 #modal(13000)；不透明底 + 独立合成层\n *   · 去掉按钮注音小字与底图文字叠印\n *   · 保留折叠 / 拖动 / 位置记忆 / 导出 Bug 报告（逻辑在 offline-shim.js）\n * ========================================================================= */\n(function () {\n  \'use strict\';\n  var OV = window.QM_OFFLINE_OVERLAY = { mounted: false, cssIds: [], restored: null };\n\n  /* ① 三块 CSS 由独立层注入，主干 client.html 不再含任何浮层样式 */\n  var CSS_BLOCKS = [["qmBarCss", "\\n/* ===== 公测反馈面板：默认收缩成小胶囊，可展开、可拖动、位置记忆 ===== */\\n#qmOfflineBar{position:fixed;right:8px;bottom:52px;z-index:120;\\n  width:min(330px,92vw);max-height:72vh;display:flex;flex-direction:column;\\n  background:#0a1216 !important;border:1px solid #2f4a55;border-radius:9px;\\n  color:#dce8ee;font:12px/1.5 system-ui,sans-serif;\\n  box-shadow:0 4px 18px rgba(0,0,0,.45);overflow:hidden;\\n  /* offline-0.17 / R1：真机仍有「标题/按钮拼音小字 + 底图文字叠印」。\\n     全仓 25 个 style 块、21 段内联脚本均无 <ruby> / rt / pinyin / data-py /\\n     attr() 字面量，小字不是仓库生成的注音节点；它是 fixed 浮层在半透明\\n     背景 + 多层 transform 合成下，把文字描边 / 底图文字重复合成的重影。\\n     这里从渲染层根除：完全不透明 + 独立合成层 + contain:paint，\\n     并硬关掉浮层内一切伪元素 content / 文字描边 / 强调记号。 */\\n  opacity:1 !important;isolation:isolate !important;\\n  transform:translate3d(0,0,0) !important;-webkit-transform:translate3d(0,0,0) !important;\\n  backface-visibility:hidden !important;-webkit-backface-visibility:hidden !important;\\n  contain:paint;filter:none !important}\\n#qmOfflineBar,#qmOfflineBar *{\\n  text-shadow:none !important;-webkit-text-stroke:0 !important;\\n  text-emphasis:none !important;-webkit-text-emphasis:none !important;\\n  text-decoration:none !important}\\n#qmOfflineBar rt,#qmOfflineBar ruby rt,#qmOfflineBar [data-py],\\n#qmOfflineBar [data-pinyin]{display:none !important;font-size:0 !important}\\n#qmOfflineBar button::before,#qmOfflineBar button::after,\\n#qmOfflineBar .qm-bar-title::before,#qmOfflineBar .qm-bar-title::after,\\n#qmOfflineBar .qm-bar-note::before,#qmOfflineBar .qm-bar-note::after,\\n#qmOfflineBar .qm-bar-fb::before,#qmOfflineBar .qm-bar-fb::after,\\n#qmOfflineBar .qm-bar-head::before,#qmOfflineBar .qm-bar-head::after{\\n  content:none !important;display:none !important}\\n#qmOfflineBar.qm-bar-folded{width:auto;min-width:104px;max-height:none}\\n#qmOfflineBar.qm-bar-folded .qm-bar-body{display:none !important}\\n.qm-bar-head{display:flex;align-items:center;gap:6px;flex:0 0 auto;\\n  padding:6px 8px;background:#14222a;border-bottom:1px solid #2f4a55;\\n  cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}\\n#qmOfflineBar.qm-bar-folded .qm-bar-head{border-bottom:0}\\n.qm-bar-head.qm-dragging{cursor:grabbing}\\n.qm-bar-title{font-weight:700;color:#7fd6c2;font-size:11px;white-space:nowrap;\\n  overflow:hidden;text-overflow:ellipsis;flex:1 1 auto}\\n.qm-bar-grip{color:#8fa6b0;font-size:13px;letter-spacing:1px;flex:0 0 auto}\\n.qm-bar-foldbtn{flex:0 0 auto;padding:2px 7px;font-size:10px;cursor:pointer;\\n  border:1px solid #3a4a52;background:#16232a;color:#dce8ee;border-radius:4px}\\n.qm-bar-body{padding:8px 9px;overflow-y:auto;flex:1 1 auto;min-height:0;\\n  display:flex;flex-direction:column;gap:6px}\\n.qm-bar-body>*{flex:0 0 auto}\\n.qm-bar-row{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:0}\\n.qm-bar-row button{padding:4px 7px;font-size:11px;border:1px solid #3a4a52;\\n  background:#16232a;color:#dce8ee;border-radius:5px;cursor:pointer}\\n.qm-bar-note{color:#8fa6b0;font-size:10px;margin-bottom:6px}\\n.qm-bar-fb{width:100%;box-sizing:border-box;margin:2px 0;padding:4px 6px;\\n  font-size:11px;background:#0d171c;color:#dce8ee;border:1px solid #2f4a55;border-radius:4px}\\n@media (orientation:portrait){\\n  #qmOfflineBar{bottom:56px}\\n  #qmOfflineBar:not(.qm-bar-folded){max-height:64vh}\\n}\\n/* ===== offline-0.16 / A1：全屏或模态流程时浮层自动让位 =====\\n   0.15 把 z-index 设成 2147483000，压过了 #modal(13000) / #bigMap(500)\\n   / #fightCard(600)，所以开窍页、返回提示、悬赏榜都被折叠条压住一角。\\n   现在 z-index=120（仍高于主界面 #tilebar 20，保持「置顶」），模态层\\n   天然高于它；同时在 body 上挂 qm-bar-suppressed 把整个浮层收起，\\n   关闭后原位恢复，折叠/拖动/位置记忆都不受影响。 */\\nbody.qm-bar-suppressed #qmOfflineBar{display:none !important}\\n/* offline-0.17 / R1：展开态不再停在地图正中压住「可做 / 动作」输入框。\\n   JS 在展开时把 left/top clamp 到视口右侧，折叠态仍贴右下小胶囊。\\n   拖动、折叠、位置记忆全部保留，只是不允许展开态覆盖主内容列。 */\\n#qmOfflineBar:not(.qm-bar-folded){max-width:min(330px,44vw)}\\n"], ["qmAnimCss", "\\n/* ===== offline-0.4：逐格动画表现层（只在动画窗口内挂 class，空闲零帧） ===== */\\n#mapGrid.qm-anim-moving .tile.me{\\n  outline:2px solid #ffe9a8 !important;background:#4a4326 !important;\\n  color:#ffe9a8 !important;transition:none !important}\\n#mapGrid.qm-anim-moving{will-change:transform}\\n@keyframes qmHitFlash{0%{box-shadow:inset 0 0 0 3px rgba(255,233,168,.85)}\\n                      100%{box-shadow:inset 0 0 0 0 rgba(255,233,168,0)}}\\n#mapGrid.qm-hit-flash{animation:qmHitFlash var(--qm-flash-ms,120ms) ease-out 1}\\n@keyframes qmShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-2px)}\\n                   75%{transform:translateX(2px)}}\\n#mapGrid.qm-shake{animation:qmShake var(--qm-shake-ms,180ms) ease-in-out 1}\\n#mapGrid.qm-windup{border-color:#e8c46a !important}\\n\\n/* ===== 反馈面板：折叠态必须贴右下小胶囊，绝不沿用上次展开记住的位置 ===== */\\n#qmOfflineBar.qm-bar-folded:not(.qm-bar-pinned){\\n  left:auto !important;top:auto !important;right:8px !important;bottom:52px !important}\\n#qmOfflineBar.qm-bar-folded{\\n  width:auto !important;min-width:104px !important;max-width:min(200px,60vw) !important;\\n  max-height:none !important}\\n#qmOfflineBar.qm-bar-pinned{right:auto !important;bottom:auto !important}\\n@media (orientation:portrait){#qmOfflineBar.qm-bar-folded{bottom:56px !important}}\\n\\n/* ===== 地图铺满可用宽度：右侧 fixed 浮层不再被 g3 第三列重复占位 ===== */\\n@media (orientation:landscape){\\n  #world .g3,#vWorld .g3{\\n    grid-template-columns:minmax(128px,15%) minmax(0,1fr) minmax(140px,17%) !important;\\n    gap:6px !important}\\n  #mapGrid{width:100% !important;max-width:none !important}\\n}\\n\\n/* ===== 图鉴卡片兜底：横屏 20:9 下曾被压成一片「空圆角条」 =====\\n   统一高特异性 + !important，保证立绘框与蛊名在任何媒体查询下都可见。 */\\n.qm-codex #codexGrid.gu-grid{\\n  grid-template-columns:repeat(auto-fill,minmax(96px,1fr)) !important;\\n  grid-auto-rows:minmax(126px,auto) !important;align-items:start !important}\\n.qm-codex #codexGrid .gcard.gu-card{\\n  display:flex !important;flex-direction:column !important;align-items:center !important;\\n  justify-content:flex-start !important;gap:3px !important;\\n  min-height:126px !important;max-height:none !important;height:auto !important;\\n  overflow:visible !important;padding:6px 4px !important;border-radius:6px !important}\\n.qm-codex #codexGrid .gu-art-box{\\n  display:flex !important;width:100% !important;height:88px !important;\\n  min-height:88px !important;max-height:88px !important;aspect-ratio:auto !important;\\n  overflow:hidden !important;background:#0c1216 !important;\\n  border:1px solid #2b3a40 !important}\\n.qm-codex #codexGrid .gu-art{\\n  width:100% !important;height:100% !important;object-fit:contain !important;\\n  display:block !important;visibility:visible !important;opacity:1 !important}\\n.qm-codex #codexGrid .gu-name{\\n  display:block !important;visibility:visible !important;opacity:1 !important;\\n  color:#e8dcc0 !important;font-size:11px !important;line-height:1.3 !important;\\n  max-height:none !important;overflow:visible !important;white-space:nowrap}\\n.qm-codex #codexGrid .gu-meta{display:flex !important;visibility:visible !important}\\n@media (orientation:landscape) and (min-aspect-ratio:2/1){\\n  .qm-codex #codexGrid.gu-grid{grid-template-columns:repeat(auto-fill,minmax(104px,1fr)) !important}\\n  .qm-codex #codexGrid .gu-art-box{height:92px !important;min-height:92px !important;max-height:92px !important}\\n}\\n"], ["qmNoScrollCss", "\\n/* ===== offline-0.15 · 主界面禁滑动（只锁这一层，不重排已对齐布局） =====\\n   联机 v0.1.8 基准与本机旧版都只写了 overflow-x:hidden / touch-action:manipulation，\\n   纵向仍可拖、可回弹；这里补 html/body/#world 三层，同时显式豁免\\n   图鉴 / 详情 / 战斗日志 / 聊天 / 开窍这些本就允许内部滚动的容器。 */\\nhtml,body{\\n  overflow:hidden !important;\\n  height:100% !important;\\n  max-height:100% !important;\\n  overscroll-behavior:none !important;\\n  touch-action:none !important;\\n}\\n#world,#vWorld,#mapCard,#mapGrid,#panel,#tilebar{\\n  overflow:hidden !important;\\n  overscroll-behavior:none !important;\\n  touch-action:none !important;\\n}\\n/* 豁免：面板内部保持可滚，避免图鉴 600+ 条 / 战斗日志看不全 */\\n#modal,#mBody,#codexGrid,#cxDetail,#btLog,#chatCard,#chatLog,#kai,#kaiResults,\\n.qm-bar-body,.qm-codex #mBody,.qm-jade #mBody{\\n  overflow:auto !important;\\n  touch-action:pan-y !important;\\n  overscroll-behavior:contain !important;\\n}\\n"]];\n  function injectCss() {\n    var head = document.getElementsByTagName(\'head\')[0];\n    if (!head) return;\n    CSS_BLOCKS.forEach(function (pair) {\n      if (document.getElementById(pair[0])) return;\n      var st = document.createElement(\'style\');\n      st.id = pair[0];\n      st.appendChild(document.createTextNode(pair[1]));\n      head.appendChild(st);\n      OV.cssIds.push(pair[0]);\n    });\n    /* z-index 硬上限：联机主干 #craftBar=13201 / qm-craft-busy=13200，\n       浮层一律 ≤13000，且比 #modal(13000) 低一层，模态打开时天然让位。 */\n    var cap = document.createElement(\'style\');\n    cap.id = \'qmOverlayZCap\';\n    cap.appendChild(document.createTextNode(\n      \'#qmOfflineBar{z-index:120 !important;opacity:1 !important;\' +\n      \'isolation:isolate !important;transform:translate3d(0,0,0) !important;\' +\n      \'backface-visibility:hidden !important;contain:paint}\' +\n      \'#qmOfflineBar *{text-shadow:none !important;-webkit-text-stroke:0 !important;\' +\n      \'text-emphasis:none !important}\' +\n      \'#qmOfflineBar button::before,#qmOfflineBar button::after,\' +\n      \'#qmOfflineBar .qm-bar-title::before,#qmOfflineBar .qm-bar-title::after,\' +\n      \'#qmOfflineBar .qm-bar-note::before,#qmOfflineBar .qm-bar-note::after{\' +\n      \'content:none !important;display:none !important}\' +\n      \'body.qm-overlay-suppressed #qmOfflineBar{display:none !important}\'));\n    head.appendChild(cap);\n    OV.cssIds.push(\'qmOverlayZCap\');\n  }\n\n  /* ② 两个单机专属 DOM 锚点：开窍入口 + 遇敌口径提示（主干保持真源纯净） */\n  function injectAnchors() {\n    var stall = document.getElementById(\'u2Stall\');\n    if (stall && !document.getElementById(\'btnKaiLocal\')) {\n      var b = document.createElement(\'button\');\n      b.className = \'mini\'; b.id = \'btnKaiLocal\'; b.textContent = \'开 窍 大 典\';\n      stall.parentNode.insertBefore(b, stall);\n    }\n    var tb = document.getElementById(\'tbRight\');\n    if (tb && !document.getElementById(\'qmEncHint\')) {\n      var h = document.createElement(\'div\');\n      h.className = \'lb\'; h.id = \'qmEncHint\';\n      h.setAttribute(\'style\', \'grid-column:1/-1;text-align:center;color:var(--dim);font-size:9px;opacity:.82\');\n      h.textContent = \'遇敌口径：危险格 → 危险格（竹林系 ＋ 全量历练点 mobTiles）· \' +\n        \'普通 40% / 深处首领 15% · 命中后 3 次移动冷却；路 / 草地等普通格不进判定\';\n      tb.parentNode.insertBefore(h, tb.nextSibling);\n    }\n  }\n\n  /* ③ 地图增量刷新通道（原 qmOfflineMM 内联段，移出主干，QM_MM_REFRESH 保留） */\n  window.QM_MM_REFRESH = window.QM_MM_REFRESH || function (follow) {\n    try {\n      if (typeof MM_CACHE !== \'undefined\' && MM_CACHE) MM_CACHE.base = null;\n      if (typeof drawMini === \'function\') drawMini();\n      if (typeof MM !== \'undefined\' && MM && MM.big && typeof drawBig === \'function\') {\n        if (follow && typeof mmCenter === \'function\') mmCenter();\n        drawBig();\n      }\n    } catch (e) { }\n  };\n\n  /* ④ 整块自动收起 / 原位恢复：开窍页、悬赏 modal、全图，三者任一打开即收起。\n     用 class 而非改 style，关闭后由 CSS 原位恢复，折叠 / 拖动 / 位置记忆不受影响。 */\n  function syncSuppress() {\n    var b = document.body;\n    if (!b) return;\n    var modal = document.getElementById(\'modal\');\n    var big = document.getElementById(\'bigMap\');\n    var modalOpen = !!(modal && modal.style && modal.style.display &&\n                       modal.style.display !== \'none\');\n    var bigOpen = !!(big && big.style && big.style.display && big.style.display !== \'none\');\n    var kaiOpen = b.classList.contains(\'qm-phase-kai\') ||\n                  !!(document.getElementById(\'kai\') &&\n                     document.getElementById(\'kai\').style.display === \'block\');\n    var suppress = modalOpen || bigOpen || kaiOpen;\n    b.classList.toggle(\'qm-overlay-suppressed\', suppress);\n    /* 与 shim 既有 syncBarSuppression 协同，不重复改浮层 style */\n    OV.suppressed = suppress;\n    OV.lastCheck = { modalOpen: modalOpen, bigOpen: bigOpen, kaiOpen: kaiOpen };\n  }\n  OV.syncSuppress = syncSuppress;\n\n  function mount() {\n    injectCss();\n    injectAnchors();\n    syncSuppress();\n    try {\n      var mo = new MutationObserver(function () { syncSuppress(); });\n      mo.observe(document.body, { attributes: true, attributeFilter: [\'class\', \'style\'] });\n      [\'modal\', \'bigMap\', \'kai\'].forEach(function (id) {\n        var el = document.getElementById(id);\n        if (el) mo.observe(el, { attributes: true, attributeFilter: [\'style\', \'class\'] });\n      });\n      OV.observer = mo;\n    } catch (e) { }\n    /* 低频兜底：模态由 JS 直接改 display 时 MutationObserver 已覆盖，这里只防 WebView 差异 */\n    OV.timer = setInterval(syncSuppress, 400);\n    OV.mounted = true;\n  }\n\n  if (document.readyState === \'loading\')\n    document.addEventListener(\'DOMContentLoaded\', mount);\n  else\n    mount();\n})();\n'
+
 NETWORK_BLOCKS = [
     "qmBuildJs",        # 版本契约 / QM_BUILD_ID / QM_HOTFIX_VERSION
     "qm012Net",         # WebSocket 重连 / hello / pong / 探活
@@ -829,6 +834,7 @@ def align(args):
         "战斗回合序列 → QM_OFFLINE.emitBattleFrame() 本地生成",
         "日结结算 → maybeSettleDay() 本地算 + saveState() 写回 OfflineStore",
         "完整性 / Tap / 热更 → 本地 stub（恒本地通过、无通道）",
+        "反馈浮层 → offline-overlay.js 独立挂载（不进主干）",
     ]
 
     # ⑦ 注入 stub 层（放在 golden 业务脚本之前）
@@ -839,85 +845,61 @@ def align(args):
     else:
         golden = golden.replace("</head>", stub + "\n</head>", 1)
 
-    # ⑦b offline-0.18 / R0：单机独有的「反馈 / 导出 Bug 浮层 + 禁滑动 + 开窍入口 +
-    #    遇敌口径提示 + 地图增量刷新」在整包对齐时不能被 golden 带走。
-    #    从写回前的原 client.html 逐块回缝（CSS 三个 style 块 + 两个 DOM 锚点），
-    #    再注入 QM_MM_REFRESH 脚本；golden 动一次、跑一次即自动带回，不需要手工补差异。
-    def _orig_block(text, sid):
-        m = re.search(r'<style id="' + sid + r'">.*?</style>', text, flags=re.S)
-        return m.group(0) if m else ""
-    _orig_client = ""
-    for _src in (str(ASSETS / "client.html"), str(args.out)):
-        try:
-            _c = read_utf8(_src)[0]
-            if _c:
-                _orig_client = _c
-                break
-        except Exception:
-            pass
-    _r0_css = "\n".join(x for x in [
-        _orig_block(_orig_client, "qmBarCss"),
-        _orig_block(_orig_client, "qmAnimCss"),
-        _orig_block(_orig_client, "qmNoScrollCss")] if x)
-    if _r0_css:
-        _hi = golden.rfind("</head>")   # 注释里也有字面量 </head>，必须取最后一个真标签
-        if _hi >= 0:
-            golden = golden[:_hi] + _r0_css + "\n" + golden[_hi:]
-    _kai_btn = '<button class="mini" id="btnKaiLocal">开 窍 大 典</button>'
-    _stall = '<button class="mini" id="u2Stall">摆 摊</button>'
-    if _stall in golden and "id=\"btnKaiLocal\"" not in golden:
-        golden = golden.replace(_stall, _kai_btn + "\n        " + _stall, 1)
-    _tb = '<div class="lb" id="tbRight" style="text-align:right"></div>'
-    if _tb in golden and "id=\"qmEncHint\"" not in golden:
-        _hint = ('<div class="lb" id="qmEncHint" style="grid-column:1/-1;text-align:center;'
-                 'color:var(--dim);font-size:9px;opacity:.82">'
-                 '遇敌口径：危险格 → 危险格（竹林系 ＋ 全量历练点 mobTiles）· '
-                 '普通 40% / 深处首领 15% · 命中后 3 次移动冷却；'
-                 '路 / 草地等普通格不进判定</div>')
-        golden = golden.replace(_tb, _tb + "\n  " + _hint, 1)
-    if "QM_MM_REFRESH" not in golden:
-        _mm = ('<script id="qmOfflineMM">'
-               'window.QM_MM_REFRESH=function(follow){try{'
-               'if(typeof MM_CACHE!=="undefined"&&MM_CACHE)MM_CACHE.base=null;'
-               'if(typeof drawMini==="function")drawMini();'
-               'if(typeof MM!=="undefined"&&MM&&MM.big&&typeof drawBig==="function"){'
-               'if(follow&&typeof mmCenter==="function")mmCenter();drawBig();}'
-               '}catch(e){}};</script>')
-        golden = golden.replace("</body>", _mm + "\n</body>", 1)
-    report["r0_offline_layer"] = {
-        "bar_css": bool(_orig_block(_orig_client, "qmBarCss")),
-        "no_scroll_css": bool(_orig_block(_orig_client, "qmNoScrollCss")),
-        "kai_entry": "id=\"btnKaiLocal\"" in golden,
-        "enc_hint": "id=\"qmEncHint\"" in golden,
-        "mm_refresh": "QM_MM_REFRESH" in golden
+    # ⑦b' 移植链（offline 本轮）：浮层【独立挂载】，不再从原单机 client.html 回缝。
+    #     旧 ⑦b 的 rfind('</head>') 回缝三个 style 块 + btnKaiLocal + qmEncHint +
+    #     QM_MM_REFRESH 整段废弃；主干保持 66d700e3… 逐字纯净。
+    #     只需一条外链；overlay 文件由本脚本确定性生成（三块 CSS + DOM 锚点 + 收起契约）。
+    _ov_link = '<script src="offline-overlay.js"></script>'
+    if "offline-overlay.js" not in golden:
+        _shim = re.search(r'<script\s+src="offline-shim\.js"\s*></script>', golden)
+        if _shim:
+            golden = golden[:_shim.end()] + "\n" + _ov_link + golden[_shim.end():]
+        else:
+            golden = golden.replace("</body>", _ov_link + "\n</body>", 1)
+    _ov_out = getattr(args, "overlay_out", "") or str(Path(args.out).parent / "offline-overlay.js")
+    write_utf8(_ov_out, OVERLAY_TEMPLATE)
+    report["overlay_layer"] = {
+        "generated": _ov_out,
+        "mode": "独立挂载（A6 兜底新写，非历史原样恢复）",
+        "backfill_7b_removed": True,
+        "rfind_head_injection_removed": True,
+        "client_html_contains_bar_css": "qmBarCss" in golden,
+        "client_html_contains_kai_btn": 'id="btnKaiLocal"' in golden,
+        "client_html_contains_enc_hint": 'id="qmEncHint"' in golden,
+        "client_html_contains_mm_inline": '<script id="qmOfflineMM">' in golden,
+        "overlay_external_link": "offline-overlay.js" in golden,
+        "z_index_cap": 13000,
+        "note": "浮层 CSS / 两个 DOM 锚点 / QM_MM_REFRESH 全部移出主干，由 offline-overlay.js 注入"
     }
 
-    # ⑧ engine.js：整份以 v0.1.8 golden 为准（两条链分叉收口）
-    #    不再手工补 20 处、不再同步 048cfdd PowerShell 规范化版、不再沿用 0.8 版。
+    # ⑧ engine.js：整份直接使用、不覆盖、不重写、不「对齐」。
+    #     单机 assets/engine.js 与 03_基准R1 根 golden md5 已一致（58c6cf94…）；
+    #     只做只读校验并写进报告，绝不 write_utf8 覆盖产物。
     if args.golden_engine and Path(args.golden_engine).exists():
-        ge, ge_bom = read_utf8(args.golden_engine)
-        chk = engine_golden_checks(ge, golden)
-        chk["golden_had_bom"] = ge_bom
-        chk["source"] = str(args.golden_engine)
-        if chk["accepted"]:
-            out_engine = args.engine_out or str(Path(args.out).parent / "engine.js")
-            if not args.preview:
-                chk["backup"] = backup_file(out_engine, args.backup_dir, "engine.js")
-            write_utf8(out_engine, ge)
-            chk["written_to"] = out_engine
-            chk["written_bom"] = False
-            report["engine_golden"] = chk
-        else:
-            report["engine_golden"] = chk
-            report["warnings"].append(
-                "golden engine.js 未通过 v0.1.8 特征校验（tileName / QM018_TILE / 老千八 0），"
-                "拒绝整份替换；请确认取的是 lindebumianye/- main 的 v0.1.8 commit")
-            report["engine_rejected"] = True
+        ge = Path(args.golden_engine).read_bytes()
+        ge_md5 = hashlib.md5(ge).hexdigest()
+        accepted = ge_md5 == ENGINE_GOLDEN_MD5
+        out_engine = args.engine_out or str(Path(args.out).parent / "engine.js")
+        cur_md5 = hashlib.md5(Path(out_engine).read_bytes()).hexdigest() if Path(out_engine).exists() else ""
+        report["engine_golden"] = {
+            "policy": "整份直接使用、不覆盖、不重写",
+            "golden_source": str(args.golden_engine),
+            "golden_md5": ge_md5,
+            "golden_expected": ENGINE_GOLDEN_MD5,
+            "current_assets_md5": cur_md5,
+            "current_matches": cur_md5 == ENGINE_GOLDEN_MD5,
+            "accepted": accepted and (cur_md5 == ENGINE_GOLDEN_MD5),
+            "written_to": None,
+            "note": "联机仓没有 server/engine.js；服务端 require 工程根 golden。不提供 --engine-out 覆盖入口"
+        }
+        if not report["engine_golden"]["accepted"]:
+            report["warnings"].append("engine.js md5 与 58c6cf94… 不一致，拒绝报绿（不覆盖、只回报）")
     else:
-        report["engine_golden"] = {"accepted": False, "source": "",
-            "reason": "未提供 --golden-engine；本轮不算完成分叉收口"}
-        report["warnings"].append(
-            "未提供 v0.1.8 engine.js，未执行整份替换；不再默认沿用 0.8 规范化版")
+        report["engine_golden"] = {
+            "policy": "整份直接使用、不覆盖、不重写", "accepted": False,
+            "reason": "未提供 --golden-engine；仅做只读自证，不改动 assets/engine.js"
+        }
+        report["warnings"].append("未提供 golden engine.js，engine 仅只读自证（不覆盖）")
 
     # ⑨ 立绘策略：v0.1.8 已自带立绘与图鉴显示功能，默认不再回缝本地函数。
     #    art/ 仍作为 APK 内置资源保留，【不进热更 / 不进差量包】。
@@ -1014,7 +996,7 @@ def align(args):
     # 离线可玩硬底线：整包以 golden 为底之后，本地离线层的四个 script 引用必须都还在。
     # 少了任何一个，APK 会「CI 绿、真机进不去或存档丢」，写回前直接判失败。
     need_scripts = ['src="engine.js"', 'src="initial_stats.js"',
-                    'src="offline-shim.js"', 'src="art/gu_index.js"']
+                    'src="offline-shim.js"', 'src="offline-overlay.js"', 'src="art/gu_index.js"']
     report["offline_layer"] = {k: (k in golden) for k in need_scripts}
     report["offline_layer_ok"] = all(report["offline_layer"].values())
     report["net_scan"]["zero"] = report["net_scan"]["zero"] and report["offline_layer_ok"]
@@ -1060,6 +1042,7 @@ def main():
     ap.add_argument("--bump-code", type=int, default=0, help="同步 versionCode，例如 24")
     ap.add_argument("--keep-art", default="", help="art/ 资源目录（APK 内置，只读；不进热更）")
     ap.add_argument("--offline-client", default="", help="本仓离线 client.html（仅 art-mode=local 用）")
+    ap.add_argument("--overlay-out", default="", help="独立浮层 offline-overlay.js 落盘路径")
     a = ap.parse_args()
 
     a.golden = str(resolve_golden(DEFAULT_CLIENT_NAME, a.golden))
@@ -1069,6 +1052,7 @@ def main():
     a.report = a.report or str(gdir / "对齐报告.json")
     a.keep_art = a.keep_art or str(ASSETS / "art")
     a.offline_client = a.offline_client or str(ASSETS / "client.html")
+    a.overlay_out = a.overlay_out or str(ASSETS / "offline-overlay.js")
     if not a.css:
         c = gdir / DEFAULT_CSS_NAME
         if c.exists():
@@ -1103,8 +1087,8 @@ def main():
     print("  立绘策略     : %s（art/ 不进热更）" % r["art_policy"]["mode"])
     print("  对齐范围     : %d 项已登记标记核验" % len(r["alignment_scope"]))
     print("  零联网扫描   : %s" % ("PASS ✅" if r["net_scan"]["zero"] else "FAIL ❌ " + str(r["net_scan"])))
-    print("  离线层引用   : %s" % ("PASS ✅ 4/4" if r["offline_layer_ok"]
-          else "FAIL ❌ " + str(r["offline_layer"])))
+    print("  离线层引用   : %s" % ("PASS ✅ %d/%d" % (sum(r["offline_layer"].values()), len(r["offline_layer"]))
+          if r["offline_layer_ok"] else "FAIL ❌ " + str(r["offline_layer"])))
     print("  哑引用残留   : %d" % r["dead_ref_count"])
     print("  baseline_complete : %s" % r["baseline_complete"])
     print("  输出         : %s (%d 行)" % (r["output"], r["output_lines"]))
