@@ -137,7 +137,7 @@ ck("反馈面板默认收缩 / 可拖动 / 位置记忆",
 ck_legacy("工具条 CSS 已注入", '<style id="qmBarCss">' in h)
 ck("版本标识由 gradle.properties 单一真源驱动（跟随联机 main 进度号）",
    "QM_APP_VERSION_NAME=offline-0.17" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
-   "QM_APP_VERSION_CODE=25" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
+   "QM_APP_VERSION_CODE=26" in (ROOT / "gradle.properties").read_text(encoding="utf-8") and
    "QM_APP_VERSION_NAME=offline-0.6" not in (ROOT / "gradle.properties").read_text(encoding="utf-8"))
 wf_file = ROOT / ".github/workflows/offline-apk.yml"
 ck("CI 仍执行仓库自检（零联网终验未改）",
@@ -543,7 +543,7 @@ gp = (ROOT / "gradle.properties").read_text(encoding="utf-8")
 bg = BUILD_GRADLE.read_text(encoding="utf-8")
 strings = (ROOT / "app/src/main/res/values/strings.xml").read_text(encoding="utf-8")
 ck("versionName 从 offline-0.6 提到本次进度号 offline-0.17",
-   "QM_APP_VERSION_NAME=offline-0.17" in gp and "QM_APP_VERSION_CODE=25" in gp and
+   "QM_APP_VERSION_NAME=offline-0.17" in gp and "QM_APP_VERSION_CODE=26" in gp and
    "offline-0.6 = 原战斗面板" not in gp)
 ck("build.gradle 两处 fallback 同步，系统应用信息页不再显示旧号",
    "?: 'offline-0.17'" in bg and "?: '25'" in bg and
