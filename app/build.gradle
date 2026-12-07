@@ -8,11 +8,18 @@ plugins {
 def appVersionName = (project.findProperty('QM_APP_VERSION_NAME') ?: 'offline-0.17').toString().trim()
 def appVersionCode = (project.findProperty('QM_APP_VERSION_CODE') ?: '25').toString().trim().toInteger()
 
-def ciStoreFile = System.getenv('QM_SIGNING_STORE_FILE')
-def ciStorePassword = System.getenv('QM_SIGNING_STORE_PASSWORD')
-def ciKeyAlias = System.getenv('QM_SIGNING_KEY_ALIAS')
-def ciKeyPassword = System.getenv('QM_SIGNING_KEY_PASSWORD')
+// 统一 Secrets：QM_KEYSTORE_BASE64 / QM_KEYSTORE_PASSWORD / QM_KEY_ALIAS / QM_KEY_PASSWORD
+// 缺失即失败并打印 SIGNING_MODE=MISSING，禁止静默回退 runner 临时 debug 证书。
+def ciStoreFile = System.getenv('QM_KEYSTORE_FILE')
+def ciStorePassword = System.getenv('QM_KEYSTORE_PASSWORD')
+def ciKeyAlias = System.getenv('QM_KEY_ALIAS')
+def ciKeyPassword = System.getenv('QM_KEY_PASSWORD')
 def hasCiSigning = ciStoreFile && ciStorePassword && ciKeyAlias && ciKeyPassword && new File(ciStoreFile).isFile()
+if (!hasCiSigning) {
+    println 'SIGNING_MODE=MISSING'
+    throw new GradleException('SIGNING_MODE=MISSING: 缺公测 keystore 或 4 个 Secrets，构建中止（禁止回退临时证书）')
+}
+println 'SIGNING_MODE=FIXED_ONE_KEYSTORE'
 
 android {
     namespace 'com.tencent.qingmao'
@@ -35,28 +42,23 @@ android {
     }
 
     signingConfigs {
-        // 条件创建：无需签名时本机 / CI 都不会去读 keystore
-        if (hasCiSigning) {
-            // offline-0.17 / R5：debug 与 release 共用同一份固定 keystore。
-            // 修复前 assembleDebug 在全新 runner 上用各自生成的 ~/.android/debug.keystore，
-            // 于是「同一包名、同一应用名，两次出包签名不同 → 覆盖安装必须卸旧包 → 存档丢失」。
-            fixed {
-                storeFile file(ciStoreFile)
-                storePassword ciStorePassword
-                keyAlias ciKeyAlias
-                keyPassword ciKeyPassword
-            }
+        // 公测分发唯一 keystore，debug / release 共用，不条件创建、不回退。
+        fixed {
+            storeFile file(ciStoreFile)
+            storePassword ciStorePassword
+            keyAlias ciKeyAlias
+            keyPassword ciKeyPassword
         }
     }
 
     buildTypes {
         debug {
-            // Secrets 注入时用固定签名（可覆盖安装、不丢档）；未注入时仍走默认 debug 签名，CI 不挂
-            if (hasCiSigning) signingConfig signingConfigs.fixed
+            // 用户实际下载安装的就是这个 variant
+            signingConfig signingConfigs.fixed
         }
         release {
             minifyEnabled false
-            if (hasCiSigning) signingConfig signingConfigs.fixed
+            signingConfig signingConfigs.fixed
         }
     }
 

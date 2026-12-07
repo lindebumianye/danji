@@ -17,10 +17,10 @@ jobs:
     env:
       # 可选：只在仓库 Settings → Secrets 里配置了这四项时，才额外产出已签名 release APK。
       # 不配置也能正常出 debug APK，且不读取仓库内任何 .jks 文件。
-      KS_B64: ${{ secrets.QM_SIGNING_KEYSTORE_BASE64 }}
-      KS_PASS: ${{ secrets.QM_SIGNING_STORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.QM_SIGNING_KEY_ALIAS }}
-      KEY_PASS: ${{ secrets.QM_SIGNING_KEY_PASSWORD }}
+      QM_KEYSTORE_BASE64: ${{ secrets.QM_KEYSTORE_BASE64 }}
+      QM_KEYSTORE_PASSWORD: ${{ secrets.QM_KEYSTORE_PASSWORD }}
+      QM_KEY_ALIAS: ${{ secrets.QM_KEY_ALIAS }}
+      QM_KEY_PASSWORD: ${{ secrets.QM_KEY_PASSWORD }}
 
     steps:
       - name: 取代码
@@ -49,21 +49,35 @@ jobs:
           fi
           python3 tools/verify_gu_art.py
 
-      - name: 注入固定签名（debug / release 共用同一 keystore）
-        if: ${{ env.KS_B64 != '' }}
-        env:
-          KS_B64: ${{ env.KS_B64 }}
-          KS_PASS: ${{ env.KS_PASS }}
-          KEY_ALIAS: ${{ env.KEY_ALIAS }}
-          KEY_PASS: ${{ env.KEY_PASS }}
+      - name: 注入公测 keystore（debug / release 共用同一张）· SIGNING_MODE
+        id: signing
         run: |
-          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/qm-fixed.jks"
+          set -euo pipefail
+          miss=""
+          for k in QM_KEYSTORE_BASE64 QM_KEYSTORE_PASSWORD QM_KEY_ALIAS QM_KEY_PASSWORD; do
+            if [ -z "${!k:-}" ]; then miss="$miss $k"; fi
+          done
+          if [ -n "$miss" ]; then
+            echo "SIGNING_MODE=MISSING"
+            echo "::error::缺签名 Secrets:$miss —— 禁止静默回退 runner 临时 debug 证书"
+            exit 1
+          fi
+          KS="$RUNNER_TEMP/qm-public.jks"
+          printf '%s' "$QM_KEYSTORE_BASE64" | base64 -d > "$KS"
+          if [ ! -s "$KS" ]; then
+            echo "SIGNING_MODE=DECODE_FAILED"
+            echo "::error::keystore 解码为空，构建中止"
+            exit 1
+          fi
           {
-            echo "QM_SIGNING_STORE_FILE=$RUNNER_TEMP/qm-fixed.jks"
-            echo "QM_SIGNING_STORE_PASSWORD=$KS_PASS"
-            echo "QM_SIGNING_KEY_ALIAS=$KEY_ALIAS"
-            echo "QM_SIGNING_KEY_PASSWORD=$KEY_PASS"
+            echo "QM_KEYSTORE_FILE=$KS"
+            echo "QM_KEYSTORE_PASSWORD=$QM_KEYSTORE_PASSWORD"
+            echo "QM_KEY_ALIAS=$QM_KEY_ALIAS"
+            echo "QM_KEY_PASSWORD=$QM_KEY_PASSWORD"
           } >> "$GITHUB_ENV"
+          echo "SIGNING_MODE=FIXED_ONE_KEYSTORE"
+          echo "keystore_bytes=$(wc -c < "$KS")  path=$KS"
+          echo "variant=debug(用户实际下载安装) + release 共用同一张证书"
 
       - name: 构建 debug APK（默认产物，可直接安装 / 分发公测）
         run: |
@@ -84,35 +98,30 @@ jobs:
           fi
           exit "$rc"
 
-      - name: 可选：用仓库 Secrets 签名 release APK
-        if: ${{ env.KS_B64 != '' }}
-        env:
-          KS_B64: ${{ env.KS_B64 }}
-          KS_PASS: ${{ env.KS_PASS }}
-          KEY_ALIAS: ${{ env.KEY_ALIAS }}
-          KEY_PASS: ${{ env.KEY_PASS }}
+      - name: 用同一张 keystore 构建 release APK
         run: |
-          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/qm-release.jks"
-          export QM_SIGNING_STORE_FILE="$RUNNER_TEMP/qm-release.jks"
-          export QM_SIGNING_STORE_PASSWORD="$KS_PASS"
-          export QM_SIGNING_KEY_ALIAS="$KEY_ALIAS"
-          export QM_SIGNING_KEY_PASSWORD="$KEY_PASS"
-          ./gradlew assembleRelease --no-daemon
-          rm -f "$RUNNER_TEMP/qm-release.jks"
+          chmod +x ./gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: 产物清单与校验和
         run: |
           ls -lh app/build/outputs/apk/*/*.apk
           sha256sum app/build/outputs/apk/*/*.apk
 
-      - name: 打印 APK 签名证书指纹（两次出包应一致）
-        if: ${{ env.KS_B64 != '' }}
+      - name: apksigner verify --print-certs（证书 SHA-256 入日志与产物清单）
         run: |
-          APK=app/build/outputs/apk/debug/app-debug.apk
+          set -euo pipefail
           AS=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner -type f 2>/dev/null | sort | tail -1)
-          if [ -n "$AS" ] && [ -f "$APK" ]; then
-            "$AS" verify --print-certs "$APK" 2>/dev/null | grep -i "SHA-256" | head -4 || true
-          fi
+          [ -n "$AS" ] || { echo "::error::找不到 apksigner"; exit 1; }
+          OUT=app/build/outputs/apk
+          : > "$OUT/certs.txt"
+          for APK in $(find "$OUT" -name '*.apk' -type f | sort); do
+            echo "---- $APK ----" | tee -a "$OUT/certs.txt"
+            sha256sum "$APK" | tee -a "$OUT/certs.txt"
+            "$AS" verify --print-certs "$APK" | tee -a "$OUT/certs.txt"
+          done
+          echo "SIGNING_MODE=FIXED_ONE_KEYSTORE"
+          grep -i "SHA-256" "$OUT/certs.txt" || { echo "::error::没读到证书 SHA-256"; exit 1; }
 
       - name: 上传 APK 产物
         uses: actions/upload-artifact@v4
@@ -121,5 +130,6 @@ jobs:
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/certs.txt
           if-no-files-found: ignore
           retention-days: 30
