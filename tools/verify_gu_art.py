@@ -546,7 +546,7 @@ ck("versionName 从 offline-0.6 提到本次进度号 offline-0.17",
    "QM_APP_VERSION_NAME=offline-0.17" in gp and "QM_APP_VERSION_CODE=26" in gp and
    "offline-0.6 = 原战斗面板" not in gp)
 ck("build.gradle 两处 fallback 同步，系统应用信息页不再显示旧号",
-   "?: 'offline-0.17'" in bg and "?: '25'" in bg and
+   "?: 'offline-0.17'" in bg and "?: '26'" in bg and
    "?: 'offline-0.6'" not in bg and "?: '23'" not in bg)
 ck("应用信息页 / 字段契约 / Bug 报告版本号动态读 QMApp.getVersionName",
    "function appVersionLocal()" in shim and "getVersionName()" in shim and

@@ -6,7 +6,7 @@ plugins {
 // 签名只在 GitHub Actions 通过环境变量注入 Secrets 时生效；
 // 本机 AS 构建不读任何 keystore 文件，也不覆盖既有 .jks / 后台签名 MD5。
 def appVersionName = (project.findProperty('QM_APP_VERSION_NAME') ?: 'offline-0.17').toString().trim()
-def appVersionCode = (project.findProperty('QM_APP_VERSION_CODE') ?: '25').toString().trim().toInteger()
+def appVersionCode = (project.findProperty('QM_APP_VERSION_CODE') ?: '26').toString().trim().toInteger()
 
 // 统一 Secrets：QM_KEYSTORE_BASE64 / QM_KEYSTORE_PASSWORD / QM_KEY_ALIAS / QM_KEY_PASSWORD
 // 缺失即失败并打印 SIGNING_MODE=MISSING，禁止静默回退 runner 临时 debug 证书。

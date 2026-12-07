@@ -546,6 +546,9 @@ def align(args):
     report = {
         "tool": "align_golden.py",
         "baseline": "lindebumianye/- main（唯一基准，只读 golden）",
+        "baseline_md5": "66d700e3dd0074aea953010c8a922f64",
+        "baseline_md5_note": "以随包实测为准；开工单写的 6D0700E3DD0074AEA953010CA8922F64 是笔误，作废，不做匹配",
+        "baseline_frozen": "联机 main 已冻结于合炼三修后，不出 v0.1.9；将来若出只换 manifest/版本号，client.html 必须与本 md5 逐字一致",
         "baseline_version": baseline_version,
         "baseline_hotfix": hid.group(1) if hid else "unknown",
         "golden": str(args.golden),
@@ -835,6 +838,59 @@ def align(args):
         golden = golden[:marker.start()] + stub + golden[marker.end():]
     else:
         golden = golden.replace("</head>", stub + "\n</head>", 1)
+
+    # ⑦b offline-0.18 / R0：单机独有的「反馈 / 导出 Bug 浮层 + 禁滑动 + 开窍入口 +
+    #    遇敌口径提示 + 地图增量刷新」在整包对齐时不能被 golden 带走。
+    #    从写回前的原 client.html 逐块回缝（CSS 三个 style 块 + 两个 DOM 锚点），
+    #    再注入 QM_MM_REFRESH 脚本；golden 动一次、跑一次即自动带回，不需要手工补差异。
+    def _orig_block(text, sid):
+        m = re.search(r'<style id="' + sid + r'">.*?</style>', text, flags=re.S)
+        return m.group(0) if m else ""
+    _orig_client = ""
+    for _src in (str(ASSETS / "client.html"), str(args.out)):
+        try:
+            _c = read_utf8(_src)[0]
+            if _c:
+                _orig_client = _c
+                break
+        except Exception:
+            pass
+    _r0_css = "\n".join(x for x in [
+        _orig_block(_orig_client, "qmBarCss"),
+        _orig_block(_orig_client, "qmAnimCss"),
+        _orig_block(_orig_client, "qmNoScrollCss")] if x)
+    if _r0_css:
+        _hi = golden.rfind("</head>")   # 注释里也有字面量 </head>，必须取最后一个真标签
+        if _hi >= 0:
+            golden = golden[:_hi] + _r0_css + "\n" + golden[_hi:]
+    _kai_btn = '<button class="mini" id="btnKaiLocal">开 窍 大 典</button>'
+    _stall = '<button class="mini" id="u2Stall">摆 摊</button>'
+    if _stall in golden and "id=\"btnKaiLocal\"" not in golden:
+        golden = golden.replace(_stall, _kai_btn + "\n        " + _stall, 1)
+    _tb = '<div class="lb" id="tbRight" style="text-align:right"></div>'
+    if _tb in golden and "id=\"qmEncHint\"" not in golden:
+        _hint = ('<div class="lb" id="qmEncHint" style="grid-column:1/-1;text-align:center;'
+                 'color:var(--dim);font-size:9px;opacity:.82">'
+                 '遇敌口径：危险格 → 危险格（竹林系 ＋ 全量历练点 mobTiles）· '
+                 '普通 40% / 深处首领 15% · 命中后 3 次移动冷却；'
+                 '路 / 草地等普通格不进判定</div>')
+        golden = golden.replace(_tb, _tb + "\n  " + _hint, 1)
+    if "QM_MM_REFRESH" not in golden:
+        _mm = ('<script id="qmOfflineMM">'
+               'window.QM_MM_REFRESH=function(follow){try{'
+               'if(typeof MM_CACHE!=="undefined"&&MM_CACHE)MM_CACHE.base=null;'
+               'if(typeof drawMini==="function")drawMini();'
+               'if(typeof MM!=="undefined"&&MM&&MM.big&&typeof drawBig==="function"){'
+               'if(follow&&typeof mmCenter==="function")mmCenter();drawBig();}'
+               '}catch(e){}};</script>')
+        golden = golden.replace("</body>", _mm + "\n</body>", 1)
+    report["r0_offline_layer"] = {
+        "bar_css": bool(_orig_block(_orig_client, "qmBarCss")),
+        "no_scroll_css": bool(_orig_block(_orig_client, "qmNoScrollCss")),
+        "kai_entry": "id=\"btnKaiLocal\"" in golden,
+        "enc_hint": "id=\"qmEncHint\"" in golden,
+        "mm_refresh": "QM_MM_REFRESH" in golden
+    }
 
     # ⑧ engine.js：整份以 v0.1.8 golden 为准（两条链分叉收口）
     #    不再手工补 20 处、不再同步 048cfdd PowerShell 规范化版、不再沿用 0.8 版。

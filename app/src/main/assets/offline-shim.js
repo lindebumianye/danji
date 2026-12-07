@@ -319,7 +319,13 @@
         zhuan: pick('zhuan',1), equipped: (I.equipped||['月光蛊','溪流蛊','熊力蛊','灵涎蛊']).slice(),
         fight: null, waitingAction: false, skillCd: {},
         exp: pick('exp',0), expNeed: pick('expNeed',100), stones: pick('stones',0), merit: pick('merit',0), leftYears: pick('leftYears',60),
-        seaRatio: pick('seaRatio',0.12), qiaoCap: pick('qiaoCap',1), kai: {}, dead: pick('dead',false), canLevel: pick('canLevel',false),
+        seaRatio: pick('seaRatio',0.12), qiaoCap: pick('qiaoCap',1),
+        /* M6 / M1：开窍状态写回 player.kai（golden 的 renderKai() 直接读 me.kai），
+           与 localState().kai 由 kaiState() 单一真源同步，不再只放在 local 里。 */
+        kai: { round:0, step:0, results:[], picked:-1, done:false, holding:false, settled:false },
+        taskCap: MAX_TASKS, craftJobs: [], lastCraftResult: null,
+        boarCd: 0, boarMiss: 0,
+        dead: pick('dead',false), canLevel: pick('canLevel',false),
         bag: (I.bag||[]).slice(), inventory: {}, guStock: {}, codexSeen: (I.codexSeen||[]).slice(),
         /* 关键：null 而不是 {}。空对象是 truthy，会让 renderRefineBar()
            误判「炼化中」并弹出 z-index 13200 的假进度条盖住整个界面。 */
@@ -410,11 +416,19 @@
     if (S.log.length > T.logLimit) S.log.shift();
   }
   function snapshotFrame() {
+    var st = S.state, pl = st.player, L = localState();
+    /* M6 §6.1：snapshot 里 tile.boarCd / boarMiss 就是冷却对外口径，前端不自己算。 */
+    var ti = { r: st.tile.r, c: st.tile.c, name: st.tile.name, players: [],
+               boarCd: +(pl.boarCd || 0), boarMiss: +(pl.boarMiss || 0) };
+    pl.taskCap = MAX_TASKS;
+    if (!Array.isArray(pl.craftJobs)) pl.craftJobs = [];
+    if (pl.lastCraftResult === undefined) pl.lastCraftResult = null;
+    /* M5：视口恒由 engine.viewportOf(r,c) 出 15×15 切片；迷雾位图随 player 下发 */
     return {
       type: 'snapshot',
-      player: S.state.player, world: S.state.world, tile: S.state.tile,
-      cfg: S.state.cfg, board: boardFrame(),
-      viewport: S.state.viewport, offline: true
+      player: pl, world: st.world, tile: ti,
+      cfg: st.cfg, board: boardFrame(),
+      viewport: st.viewport, offline: true
     };
   }
   function emitFrame(frame, retry) {
@@ -926,6 +940,48 @@
      含「危险格 → 危险格」口径、冷却按每次移动递减、深处才出首领、miss 保底。
      fromTile / toTile 用 ENGINE.tileWorld() 取同源地形，随机源是本地 Math.random，
      不请求任何服务端。命中后走既有 startLocalBattle() 本地战斗入口。 */
+
+  /* ================= offline-0.18 / M2 §2.4：全量危险地形 mobTiles =================
+     用户拍板「所有地形 = 所有危险地形」，不是字面全图每一格。
+     数据不补外部 JSON：直接由同源 engine.js 的 WORLD.PLACE_AREAS（25 个历练点，
+     边缘 / 深处地形）与 WORLD.PLACES（危险:true + 区域.边缘地形/深处地形）构造。
+     mobPoint 值 = 地点名兜底（仅展示用，不参与 roll）；isDanger 只看键是否存在。
+     DANGER_COST 两项由 engine.encounter 内部硬编码，WORLD.DEEP_TILES 作第 6 参。
+     ENCOUNTER_MODE / 双端 isDanger / 0.25 / 0.40 / 0.40 / 0.15 / CD3 / PITY8
+     全部由 engine.encounter 自己维护，这里一个概率数字都不重写。 */
+  function localMobTiles() {
+    var E = window.ENGINE, W = (E && E.WORLD) || {}, out = {}, k, a, z;
+    var A = W.PLACE_AREAS || {};
+    for (k in A) {
+      a = A[k];
+      if (!a || (a.类别 !== '危险' && !a.危险)) continue;
+      var e1 = a.边缘 || a['边缘地形'] || '', d1 = a.深处 || a['深处地形'] || '';
+      if (e1) out[e1] = k;
+      if (d1) out[d1] = k;
+    }
+    var P = W.PLACES || {};
+    for (k in P) {
+      a = P[k];
+      if (!a || !a.危险) continue;
+      z = a.区域 || {};
+      if (z.边缘地形) out[z.边缘地形] = k;
+      if (z.深处地形) out[z.深处地形] = k;
+      if (a.边缘) out[a.边缘] = k;
+      if (a.深处) out[a.深处] = k;
+    }
+    return out;
+  }
+  window.QM_LOCAL_MOB_TILES = localMobTiles;   /* 验收探针 */
+  /* M6：判完 → 写回 player → saveState → 同一次 tick emitFrame(snapshot) → render()
+     全量重绘（面板 → 背包 → 地图 → 玉盘局部），顺序不能反。 */
+  function commitLocal() {
+    saveState();
+    renderFrame(0);
+    try { if (typeof window.qm3jCraftRender === 'function') window.qm3jCraftRender(); }
+    catch (e) { }
+    return true;
+  }
+
   function tryLocalEncounter(from, to) {
     var E = window.ENGINE, L = localState(), st = S.state;
     if (!E || typeof E.encounter !== 'function' || !st || !from || !to) return null;
@@ -937,7 +993,7 @@
     L.encounterState = L.encounterState || { cd: 0, miss: 0 };
     var res;
     try {
-      res = E.encounter(f, g, L.encounterState, Math.random, null,
+      res = E.encounter(f, g, L.encounterState, Math.random, localMobTiles(),
                         (E.WORLD && E.WORLD.DEEP_TILES) || null);
     } catch (e) { return null; }
     L.encounterState.cd = res.cd;
@@ -945,8 +1001,12 @@
     L.lastEncounter = {
       fromTile: f, toTile: g, checked: !!res.checked, hit: !!res.hit,
       tier: res.tier || null, pity: !!res.pity, cd: res.cd, miss: res.miss,
-      rateNormal: res.rateNormal, rateBoss: res.rateBoss, ts: Date.now()
+      rateNormal: res.rateNormal, rateBoss: res.rateBoss,
+      mobPoint: res.mobPoint || null, ts: Date.now()
     };
+    /* M6：判完写回 player（snapshot 里 tile.boarCd / boarMiss 即对外口径） */
+    var _pl = st && st.player;
+    if (_pl) { _pl.boarCd = res.cd; _pl.boarMiss = res.miss; }
     traceLocal(L.moveTrace, { type: 'encounter_roll', hit: !!res.hit, tier: res.tier || null }, 40);
     if (res.hit) {
       var kind = res.tier === 'boss' ? '野猪王' : null;
@@ -1130,22 +1190,39 @@
   /** 供 snapshotFrame() 下发：items 兼容旧渲染；tasks 按 v0.1.8 契约最多 3 条。 */
   /** 供 snapshotFrame() 下发：openBounty() 读 board.items 渲染 8 张本地榜。 */
   function boardFrame() {
-    var L = localState();
+    var L = localState(), pl = (S.state && S.state.player) || {};
+    /* M4 §4：按转数（1~5）生成固定 6 张、玩家独立 seed；任务池仍是
+       LOCAL_BOARD 8 条（0.5 起真机已通过的「悬赏可接取」不回滚），
+       榜单只是按当前转数取 6 张展示，接取 / 在身 / 交差 / 发奖整链不变。 */
+    var z = Math.max(1, Math.min(5, +pl.zhuan || 1));
+    var seedStr = String(pl.nick || 'offline-1') + '|' + z;
+    var seed = 0;
+    for (var si = 0; si < seedStr.length; si++) seed = (seed * 31 + seedStr.charCodeAt(si)) >>> 0;
+    var pool = LOCAL_BOARD.slice();
+    /* 确定性洗牌（玩家独立 seed，不联网、不用 Math.random） */
+    for (var pi = pool.length - 1; pi > 0; pi--) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      var pj = seed % (pi + 1), tmp = pool[pi]; pool[pi] = pool[pj]; pool[pj] = tmp;
+    }
+    var six = pool.slice(0, 6);
     return {
-      items: LOCAL_BOARD.map(function (x) {
+      items: six.map(function (x) {
         var y = {}; for (var k in x) y[k] = x[k];
         y.状态 = L.completed[x.id] ? '已完成' : '可接';
+        y.转数档 = z;
         return y;
       }),
-      /* v0.1.8：tasks 数组最多 3 条，取未完成的在前；字段与 items 同形 */
+      /* M4：tasks[] 最多 taskCap=3（同源 LOCAL_BOARD.filter + slice），
+         榜单 items 才是按转数洗出的固定 6 张；老档 p.task 由 loadState 迁移进 tasks。 */
       tasks: LOCAL_BOARD.filter(function (x) { return !L.completed[x.id]; })
         .slice(0, MAX_TASKS).map(function (x) {
           var y = {}; for (var k in x) y[k] = x[k];
-          y.状态 = '可接'; return y;
+          y.状态 = '可接'; y.转数档 = z; return y;
         }),
-      faction: '青茅山 · 本地榜',
-      refresh: '本地悬赏榜 · 共 ' + LOCAL_BOARD.length + ' 张 · 不联网、不自动换纸',
-      total: LOCAL_BOARD.length, 第一辑数: LOCAL_BOARD.length, 第二辑数: 0, 转数档: 1
+      key: 'offline-' + z, faction: '青茅山 · 本地榜', owner: 'offline-1',
+      转数档: z, taskCap: MAX_TASKS,
+      refresh: '本地悬赏榜 · 第 ' + z + ' 转档 · 固定 6 张 · 不联网、不自动换纸',
+      total: six.length, 第一辑数: six.length, 第二辑数: 0
     };
   }
   function escLocal(s) {
@@ -1895,6 +1972,37 @@
   }
 
   /* ---------- 开窍大典：复用 #kai 容器，首次进入 / 一转境界可触发 ---------- */
+
+  /* ================= offline-0.18 / M1：开窍状态机按定稿重建 =================
+     真源：engine.js L21409-21443（probOf / kaiStep / kaiSettle / seaOf / grade0）
+           + server/index.js L2835-2851（每 tick 5 步、每轮归零、命中即停）
+           + server/index.js L1463-1482（kaiqiao_pick 一次性写回 player）。
+     与 0.17 的差异：不再固定 [4,8,12] 步、不再「每 4 步判一次」、
+     不再「三次走完未点选自动取最优」——picked 初始 -1，done && picked<0
+     才允许手点，任何一张都不默认选中。step<10 时 kaiSettle 给 sea=0，
+     删掉「无资质配 0.08 元海」的本地兜底。 */
+  function kaiState() {
+    var L = localState(), pl = (S.state && S.state.player) || null;
+    var k = L.kai;
+    if (!k || typeof k !== 'object')
+      k = L.kai = { round:0, step:0, results:[], picked:-1, done:false,
+                    holding:false, settled:false };
+    if (!Array.isArray(k.results)) k.results = [];
+    if (typeof k.picked !== 'number') k.picked = -1;
+    if (typeof k.round !== 'number') k.round = 0;
+    if (typeof k.step !== 'number') k.step = 0;
+    /* M6：写回 player.kai，golden 的 renderKai() 直接读 me.kai */
+    if (pl) {
+      var old = pl.kai || {};
+      pl.kai = { round:k.round, step:k.step, results:k.results.slice(),
+                 picked:k.picked, done:!!k.done, holding:!!k.holding,
+                 settled:!!k.settled, grade:old.grade || null,
+                 steps:old.steps || 0, sea:old.sea || 0,
+                 seaText:old.seaText || '', pickedBy:k.pickedBy || null };
+    }
+    return k;
+  }
+
   function localKaiOpen() {
     var L = localState();
     if (L.kaiDone) {
@@ -1909,18 +2017,9 @@
         '<div style="margin-top:8px"><button class="mini" data-lclose>关闭</button></div>', bindClose);
       return true;
     }
-    if (L.kai && L.kai.done && L.kai.picked < 0) {
-      try { sealKaiBest(); } catch (e) { }   /* 三次走完未点选：自动取最优 */
-      try { localKaiLeave(false); } catch (e) { }
-      try { syncKaiEntry(); } catch (e) { }
-      localModal('开 窍 大 典 · 礼 成',
-        '<div class="kv">三次走完未点选，已按同源规则自动采用强度最高的候选：<br>' +
-        '<b>' + escLocal((S.state.player.kai || {}).grade || '—') + '</b> · ' +
-        ((S.state.player.kai || {}).steps || 0) + ' 步 · 元海 ' +
-        ((S.state.player.seaRatio || 0) * 100).toFixed(1) + '%。<br>开窍不可重刷。</div>' +
-        '<div style="margin-top:8px"><button class="mini" data-lclose>返回青茅山</button></div>', bindClose);
-      return true;
-    }
+    /* M1 §1.1：三次走完但 picked<0 时不封盘、不默认选中任何一张，
+       保持三张候选完整可见可点；「礼成」只在玩家手点 kaiqiao_pick 后发生。 */
+    try { kaiState(); } catch (e) { }
     window.QM_LOCAL_KAI_ACTIVE = true;
     try {
       document.body.classList.remove('qm-phase-world');
@@ -1945,7 +2044,7 @@
       : ('第 ' + Math.min(k.round + 1, 3) + ' / 3 次');
     if (stat) stat.innerHTML = '当前 <b style="color:var(--gold);font-size:20px">' + k.step +
       '</b> 步 · 三次走完<b>只能选一个天赋</b>，不可重刷<br>' +
-      '<span style="color:var(--dim)">按住「前进」每 0.2 秒一步、松手只暂停；每 4 步按同源规则做一次天赋强度判定（品阶 / 元海），三次走完只能选一个，结算写本机存档。</span>' +
+      '<span style="color:var(--dim)">按住「前进」每 0.2 秒一步、松手只暂停；每 0.2 秒一步（1 秒 5 步）· 前 10 步必成 · 11–20 步锁定 95% · 21–50 步每步 −1%，命中停步按 kaiSettle 产出候选；三次走完手点一张，不默认选中。</span>' +
       '<div style="margin-top:6px"><button class="mini" id="kaiLeaveLocal">返回青茅山（稍后再来）</button></div>';
     if (res) {
       res.innerHTML = '';
@@ -1974,95 +2073,90 @@
      （品阶最高）的一条，绝不默认取第 0 条把「丁等」覆盖成「无资质」。
      picked 语义：-1 = 未选；0..2 = 最终采用的结果索引；
      pickedBy = 'user' | 'auto-best' | null。 */
-  function sealKaiBest() {
-    var L = localState(), k = L.kai, E = window.ENGINE;
-    if (!k || !k.done || k.picked >= 0 || !k.results || !k.results.length) return false;
-    var bi = 0;
-    for (var i = 1; i < k.results.length; i++)
-      if (Number(k.results[i].steps || 0) > Number(k.results[bi].steps || 0)) bi = i;
-    var r = k.results[bi];
-    k.picked = bi;
-    k.pickedBy = 'auto-best';
-    return applyKaiResult(bi, r, L);
-  }
-  function applyKaiResult(i, r, L) {
-    var st = S.state, pl = st && st.player, E = window.ENGINE;
-    if (!pl) return false;
-    var t = LOCAL_TALENTS[i % LOCAL_TALENTS.length];
-    var steps = Number(r.steps) || 0;
-    var sea = (E && typeof E.seaOf === 'function') ? E.seaOf(steps) : (Number(r.sea) || 0);
-    var grade = r.grade || r.name || (E && E.grade0 ? E.grade0(steps).name : '丁等');
-    pl.aptitude = grade;
-    pl.talentRate = t.rate;
-    pl.seaRatio = sea;
-    pl.kai = {
-      done: true, picked: i, pickedBy: (L.kai.pickedBy || 'user'),
-      grade: grade, steps: steps, sea: sea,
-      seaText: (E && typeof E.seaText === 'function') ? E.seaText(sea) : '',
-      results: L.kai.results.slice()
-    };
+  /* M1 §1.2 写回一步：kaiqiao_pick 一次性写
+     aptitude / seaRatio / talentRate / phase → recalcStats → saveState。
+     同源公式 zhenyuanMaxOf(qiaoCap, seaRatio)；单机本地 qiaoCap 为内容值
+     （initial_stats.js 初始档 = 1），按「内容值允许不同」口径用同源公式算，
+     但不低于原上限，避免真元归零破坏离线可玩（说明里明账）。 */
+  function localKaiPick(i) {
+    var L = localState(), k = kaiState(), st = S.state, pl = st && st.player, E = window.ENGINE;
+    if (!k.done || k.picked >= 0 || !pl) return true;          /* M1：done && picked<0 才允许 */
+    if (!(typeof i === 'number' && isFinite(i) && i >= 0 && i < k.results.length))
+      return true;                                             /* 无效序号明确拒绝，不默认取 0 */
+    var r = k.results[i];
+    k.picked = i; k.pickedBy = 'user';
+    var grade = r.name || r.grade || '无资质';
+    var sea = Number(r.sea) || 0;                               /* step<10 时 kaiSettle 给 0 */
+    var cfgT = (E && E.CFG && E.CFG.TALENT_DAILY) || {};
+    var rate = cfgT[grade] != null ? cfgT[grade] : 0;
+    pl.aptitude = grade; pl.seaRatio = sea; pl.talentRate = rate; pl.phase = 'world';
+    var qiaoCap = Number(pl.qiaoCap) || 1;
+    var zyMax = (E && typeof E.zhenyuanMaxOf === 'function')
+      ? E.zhenyuanMaxOf(qiaoCap, sea) : Math.round(qiaoCap * sea);
+    pl.zhenyuanMax = Math.max(Number(pl.zhenyuanMax) || 50, Math.round(zyMax));
+    pl.zhenyuan = pl.zhenyuanMax;
+    pl.hp = Number(pl.hpMax) || 100;
+    pl.kai = { done:true, picked:i, pickedBy:'user', grade:grade,
+               steps:Number(r.steps) || 0, sea:sea,
+               seaText:(E && typeof E.seaText === 'function') ? E.seaText(sea) : '',
+               results:k.results.slice() };
     L.kaiDone = true;
     saveState();
-    return true;
-  }
-  function localKaiStep() {
-    var L = localState(), k = L.kai, E = window.ENGINE;
-    if (k.done) return true;
-    var one = (E && typeof E.kaiStep === 'function')
-      ? E.kaiStep({ step: k.step }, Math.random)
-      : { step: k.step + 1, failed: false, capped: false };
-    k.step = Number(one.step != null ? one.step : k.step + 1);
-    k.totalStep = (Number(k.totalStep) || 0) + (one.failed ? 0 : 1);
-    k.lastRoll = { step: k.step, totalStep: k.totalStep,
-                   failed: !!one.failed, capped: !!one.capped };
-    if (k.step >= 4 || one.capped) {
-      var se = (E && typeof E.kaiSettle === 'function')
-        ? E.kaiSettle(k.totalStep, one.capped ? '封顶' : '结算')
-        : { steps: k.totalStep, name: '丁等', sea: 0.12, reason: '本地兜底' };
-      k.results.push({ name: se.name, grade: se.name, steps: se.steps,
-                       sea: se.sea, reason: se.reason || '' });
-      k.round++; k.step = 0;
-      if (k.round >= 3) k.done = true;
-    }
-    saveState(); renderLocalKai();
-    return true;
-  }
-  function localKaiPick(i) {
-    var L = localState(), k = L.kai;
-    if (!k.done || k.picked >= 0) return true;
-    /* 兼容调用方不传 index（旧代码 +o.index || 0 会静默取第 0 条，
-       正是真机「丁等被无资质覆盖」的来源）：不传就按最优封盘。 */
-    if (i == null || i < 0 || i >= k.results.length) return sealKaiBest();
-    var r = k.results[i] || k.results[0] ||
-            { name: '丁等', grade: '丁等', steps: k.totalStep || 12, sea: 0.12 };
-    k.picked = i;
-    k.pickedBy = 'user';
-    applyKaiResult(i, r, L);
-    /* 礼盒仍走 0.15 已修好的同一入包链路，固定 key → 只发一次 */
+    /* 礼盒走 0.15 已修好的同一入包链路，固定 key → 只发一次 */
     var _grant = grantLocal({
-      礼盒: S.state.player.giftItem || '开窍礼盒',
-      蛊虫: (S.state.player.giftPool && S.state.player.giftPool[0]) || '月光蛊'
+      礼盒: pl.giftItem || '开窍礼盒',
+      蛊虫: (pl.giftPool && pl.giftPool[0]) || '月光蛊'
     }, 'kai', 'kai:once');
-    saveState();
     localKaiLeave(false);
-    var pk = S.state.player.kai;
+    var pk = pl.kai;
     localModal('开 窍 大 典 · 礼 成', '<div class="kv" style="font-size:11px;line-height:1.9">' +
       '天赋强度判定：<b>' + escLocal(pk.grade) + '</b>（' + pk.steps + ' 步' +
       (pk.seaText ? ' · ' + pk.seaText : '') + '）<br>' +
-      '最终采用：第 ' + (i + 1) + ' 张候选（共 ' + k.results.length + ' 张，玩家点选）<br>' +
+      '最终采用：第 ' + (i + 1) + ' 张候选（共 ' + k.results.length + ' 张 · 玩家点选）<br>' +
       '元海 ' + (pk.sea * 100).toFixed(1) + '% · 天赋日增 ' +
-      (S.state.player.talentRate * 100).toFixed(1) + '%<br>' +
+      (rate * 100).toFixed(1) + '%<br>' +
       '礼成赐物：' + escLocal((_grant.added || []).join('、') || '无') +
       '<br>结果已写入本机存档与人物面板，开窍不可重刷。</div>' +
       '<div style="margin-top:8px"><button class="mini" data-lclose>返回青茅山</button></div>', bindClose);
     return true;
   }
+  /* M1 §1.2 驱动层：一个 worldTick 跑 5 步；每轮独立从 0 步起；
+     rng() < probOf(n) 才 step+1，否则 failed 停步 → kaiSettle 产出该轮候选；
+     round++，round>=3 时 done=true。绝不写成「结算概率」。 */
+  function localKaiStep() {
+    var L = localState(), k = kaiState(), E = window.ENGINE;
+    if (k.done || k.picked >= 0) return true;
+    k.holding = true;
+    for (var i = 0; i < 5 && !k.done; i++) {
+      if (k.settled) { k.step = 0; k.settled = false; }   /* 每轮归零 */
+      var one = (E && typeof E.kaiStep === 'function')
+        ? E.kaiStep({ step: k.step }, Math.random)
+        : { step: k.step + 1, failed: false, capped: (k.step + 1) >= 50 };
+      k.step = Number(one.step != null ? one.step : k.step);
+      if (one.failed || one.capped) {
+        var se = (E && typeof E.kaiSettle === 'function')
+          ? E.kaiSettle(k.step, one.capped ? '50 步封顶'
+                        : '失败 · 按已走到 ' + k.step + ' 步结算')
+          : { steps: k.step, name: '无资质', sea: 0, reason: '本地兜底' };
+        /* 反例修正：sea 只取 kaiSettle 的结果，step<10 一律 0，不另配默认元海 */
+        k.results[k.round] = { name: se.name, grade: se.name,
+                               steps: Number(se.steps) || 0, sea: Number(se.sea) || 0,
+                               reason: se.reason || '' };
+        k.round++; k.settled = true; k.holding = false;
+        k.done = k.round >= 3;
+        break;
+      }
+    }
+    k.lastRoll = { step: k.step, round: k.round, holding: !!k.holding };
+    kaiState();                 /* 写回 player.kai 供 golden renderKai() 读 */
+    saveState();
+    renderFrame(0);             /* 主 render() 全量重绘（含 renderKai） */
+    renderLocalKai();           /* 单机层补「返回青茅山」与长按按钮文案，后画不被覆盖 */
+    return true;
+  }
   function localKaiLeave(notify) {
-    /* 三次走完但没点卡就离开：先封盘取最优，避免「丁等被无资质覆盖」 */
-    try {
-      var _k = localState().kai;
-      if (_k && _k.done && _k.picked < 0) sealKaiBest();
-    } catch (e) { }
+    /* M1：未点选不封盘，离开只暂停；重进仍是三张候选、picked=-1。 */
+    try { kaiState(); } catch (e) { }
     window.QM_LOCAL_KAI_ACTIVE = false;
     try {
       document.body.classList.remove('qm-phase-kai');
@@ -2181,7 +2275,7 @@
       } catch (e) { continue; }
       var res;
       try {
-        res = E.encounter(f, g, L.encounterState, Math.random, null,
+        res = E.encounter(f, g, L.encounterState, Math.random, localMobTiles(),
                           (E.WORLD && E.WORLD.DEEP_TILES) || null);
       } catch (e) { continue; }
       L.encounterState.cd = res.cd;
@@ -2190,7 +2284,8 @@
         step: i, fromTile: f, toTile: g,
         checked: !!res.checked, hit: !!res.hit, tier: res.tier || null,
         pity: !!res.pity, cd: res.cd, miss: res.miss,
-        rateNormal: res.rateNormal, rateBoss: res.rateBoss, ts: Date.now()
+        rateNormal: res.rateNormal, rateBoss: res.rateBoss,
+        mobPoint: res.mobPoint || null, ts: Date.now()
       };
       /* offline-0.17 / R4：每次路径 roll 都刷新 lastEncounter 为本段判定，
          不再留着上一会话的竹林命中（0.16 只在 checked 时覆盖，草地连走
@@ -2209,6 +2304,9 @@
 
   /* ================= offline-0.16 · C1：移动落定后增量刷新地图 ================= */
   function refreshMaps() {
+    /* M5：迷雾保留；只按 explored 位图重绘该视口切片 + 小地图，不做全图重算。
+       golden 的 render() 每帧已含 drawMini()；这里额外强制 MM_CACHE.base 重建，
+       让快速连续移动后已探索格子与全图视野跟上人物坐标。 */
     try { if (typeof window.QM_MM_REFRESH === 'function') window.QM_MM_REFRESH(true); }
     catch (e) { }
   }
@@ -2360,7 +2458,9 @@
     L.craftLog.push(entry);
     if (L.craftLog.length > 20) L.craftLog.shift();
     L.craftLast = entry;
-    saveState(); renderFrame(0);
+    /* M3 §3.2：saveState → 主 render（面板/背包/地图）→ 玉盘局部 render，顺序不能反。
+       0.17 只调 renderFrame(0)，真机「存档已写、背包 UI 未重绘」即缺这一步。 */
+    commitLocal();
     localModal('合 炼 · 结 算',
       '<div class="kv" style="font-size:11px;line-height:1.9">' +
       (rec ? '配方 <b>' + escLocal(rec.配方名 || rid) + '</b>' : '自由合炼 · 自创蛊通道') +
@@ -2551,6 +2651,8 @@
       }
       /* 意图只写 recent_log / 内部轨迹 / Bug 缓冲，不再渲染可见飘字、状态条或 toast */
       traceLocal(localState().intentTrace, o, 60);
+      /* M6：判完 → 写回 player → saveState → 同一次 tick 下发 snapshot → render() */
+      try { kaiState(); } catch (e) { }
       saveState();
       return true;
     },
@@ -2613,6 +2715,8 @@
                        if (x.hit) { ht++; if (x.tier === 'boss') bs++; }
                      });
                      return { boardTotal: LOCAL_BOARD.length,
+                               boardShown: (window.QM3L_BOARD_OVERRIDE &&
+                                  window.QM3L_BOARD_OVERRIDE.items || []).length,
                                boardAvailable: LOCAL_BOARD.length - doneN,
                                boardCompleted: doneN,
                                maxTasks: MAX_TASKS,
@@ -2625,7 +2729,7 @@
       encounterRolls: rolls.slice(-12),
       encounterStats: { rolls: rolls.length, checked: ck, hit: ht, boss: bs,
                         reason: ck ? '危险格白名单判定' :
-                          (rolls.length ? '非白名单地形 / 冷却期：checked=false 为同源设计' : '本次未移动') },
+                          (rolls.length ? '非危险地形 / 冷却期：checked=false 为同源独立分支（M2 §2.3）' : '本次未移动') },
       lastDangerEncounter: LC.lastDangerEncounter || null,
       craftCount: (LC.craftLog || []).length,
       craftLast: LC.craftLast || null,
@@ -2637,7 +2741,7 @@
       kaiProgress: { round: LC.kai.round, step: LC.kai.step,
                       totalStep: LC.kai.totalStep || 0, done: !!LC.kai.done,
                       picked: LC.kai.picked, pickedBy: LC.kai.pickedBy || null,
-                      pickedMeaning: LC.kai.picked < 0 ? '未选' :
+                      pickedMeaning: LC.kai.picked < 0 ? '未选（M1：不默认选中任何一张）' :
                         ('最终采用第 ' + (LC.kai.picked + 1) + ' 张候选 · ' +
                          (LC.kai.pickedBy === 'auto-best' ? '未点选自动取最优' : '玩家点选')),
                       kaiDone: !!LC.kaiDone,
